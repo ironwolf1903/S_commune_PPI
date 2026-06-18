@@ -1,0 +1,97 @@
+inputs:
+  - name: A_alpha
+    fasta: data/pre_processing_data/A_alpha/4_hd_assign/A_alpha_curated.fasta
+
+  - name: A_beta
+    fasta: data/pre_processing_data/A_beta/4_hd_assign/A_beta_curated.fasta
+
+domains:
+  - id: homeodomain
+    hmm: data/hmms/Interpro_HMMs/Pfam_HD_HMM/PFAM_HD_SEED.hmm
+    source: Pfam
+    color: "#4C78A8"
+
+
+hmmer:
+  executable: hmmsearch
+  filter_mode: none
+  seq_bitscore: null
+  dom_bitscore: null
+  report_seq_evalue: 1000
+  database_size: 90746521
+  include_seq_evalue: null
+  include_dom_evalue: null
+  include_dom_bitscore: null
+  include_seq_bitscore: null
+  cpu: 8
+  use_cut_ga: False
+  use_envelope_coordinates: False
+  extra_args: []
+
+deeploc:
+  enabled: false
+  model: Fast
+  device: cuda
+  plot_attention: true
+  attention_threshold: 1e-4
+  attention_threshold_direction: below
+  attention_min_region_length: 4
+
+mobidb_lite:
+  enabled: false
+  executable: "/home/demir/miniconda3/envs/modidb-lite-env/bin/mobidb_lite"
+  # executable: /home/demir/miniconda3/envs/modidb-lite-env/bin/mobidb_lite
+  reuse_existing: true
+  output_file:
+  threads: 4
+  force: true
+  format: mobidb
+  terminal_idr_tolerance: 5
+  extra_args: ["--extra"]
+
+cnls_mapper:
+  enabled: false
+  base_url: "https://nls-mapper.iab.keio.ac.jp/cgi-bin"
+  endpoint: "NLS_Mapper_y.cgi"
+  cut_off: "5.0"
+  linker: "Entire region"
+  request_delay_seconds: 1
+  timeout_seconds: 15
+  reuse_existing: true
+  max_retries: 3
+
+paths:
+  content_root: /home/demir/S_Commune_PPI
+
+output:
+  outdir: data/hd_pipeline_results
+
+plots:
+  enabled: true
+  dpi: 300
+  batch_size: 20
+  formats: ["png"]
+  label_mode: compact
+  max_label_length: 45
+  split_by_hd_type: true
+  hd_type_patterns:
+    HD1: "HD1"
+    HD2: "HD2"
+  colors:
+    protein_line: "#444444"
+    structured_region: "#444444"
+    disorder_region: "#E15759"
+    low_complexity_region: "#59A14F"
+    deeploc_attention_region: "#F2CF5B"
+    nls_region: "#F2CF5B"
+    monopartite_nls: "#D55E00"     # cNLS Mapper monopartite
+    bipartite_nls: "#CC79A7"       # cNLS Mapper bipartite
+  show:
+    boundaries: true
+    evalue: true
+    nls_regions: true
+    deeploc_attention_regions: true
+    classical_nls_regions: true
+    disorder_regions: true
+    low_complexity_regions: true
+
