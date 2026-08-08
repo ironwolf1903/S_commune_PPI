@@ -1,0 +1,126 @@
+# Example stage-04 configuration. Relative paths resolve from this file.
+pipeline:
+  output_root: ../../data/hd_gene_prediction
+upstream:
+  hints_manifest: ../../data/hd_gene_prediction/manifests/03_hints.json
+  verify_hashes: true
+
+augustus:
+  executable: augustus  # Resolve augustus from AUGUSTUS_ENV or PATH.
+  environment_variable: AUGUSTUS_ENV
+  species: Schco3
+  extrinsic_config: extrinsic.miniprot.scoreclasses.cfg
+  # Generate evidence-derived alternatives, then rank them per candidate.
+  alternatives_from_evidence: true
+  predict_utr: false
+  # For a record with no emitted hints: skip, run_ab_initio, or error.
+  records_without_hints: skip
+  zero_predictions_fatal: false
+  # May contain additional AUGUSTUS options, but not options owned above or by
+  # the stage command builder (species, hints, extrinsic config, alternatives).
+  extra_args: ["--maxtracks=-1", "--sample=100"]
+
+hmmer:
+  executable: hmmsearch  # Resolve hmmsearch from HMMER_ENV or PATH.
+  environment_variable: HMMER_ENV
+  hd1_model: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/full_protein/hd1.hmm
+  hd2_model: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/full_protein/hd2.hmm
+  # These profiles are independent homeodomain-quality evidence for ranking;
+  # they do not determine Bart HD1/HD2 structural type. Each profile keeps its
+  # strongest accepted domain score. The component is their max or mean.
+  # cut_ga uses the HMM's embedded GA cutoff and pairs with a null E-value;
+  # evalue mode requires a positive maximum_domain_evalue.
+  interpro_homeodomain:
+    aggregation: max
+    profiles:
+      pfam_homeodomain_raw:
+        hmm: ../../hmmer/hmms/component/Homeodomain/Homeodomain_PF00046.hmm
+        threshold_mode: cut_ga
+        maximum_domain_evalue: null
+      pfam_kn_homeodomain:
+        hmm: ../../hmmer/hmms/component/Homeodomain/KN_Homeodomain_PF05920.hmm
+        threshold_mode: cut_ga
+        maximum_domain_evalue: null
+      cath_homeodomain_like:
+        hmm: ../../hmmer/hmms/component/Homeodomain/Homeodomain_like_G3DSA_1.10.10.60.hmm
+        threshold_mode: evalue
+        maximum_domain_evalue: 1.0e-5
+      superfamily_homeodomain_like:
+        hmm: ../../hmmer/hmms/component/Homeodomain/superfam_SSF46689.hmm
+        threshold_mode: evalue
+        maximum_domain_evalue: 1.0e-5
+  # Aa HD1 uses Z and Aa HD2 uses Y after Bart classification. Ab does not
+  # use these models for ranking; it uses sequence length before the strongest
+  # accepted InterPro homeodomain.
+  aa_nterminal:
+    HD1:
+      hmm: ../../hmmer/hmms/component/Z_protein_n_term/PF12731.hmm
+      threshold_mode: cut_ga
+      maximum_domain_evalue: null
+    HD2:
+      hmm: ../../hmmer/hmms/component/Y_protein_n_term/PF04611.hmm
+      threshold_mode: cut_ga
+      maximum_domain_evalue: null
+  cpu_per_model: 1
+  # Run at most two batched HMM searches concurrently per contig.
+  run_models_in_parallel: true
+  # Raw domtblout/stdout/stderr are temporary by default. Set true only for
+  # debugging; retained files are grouped under each contig's hmmer_raw/.
+  keep_raw_outputs: false
+  extra_args: []
+
+classification:
+  hd1:
+    minimum_domain_score: 20.0
+    maximum_domain_evalue: 1.0e-25
+    minimum_hmm_coverage: 0.1
+  hd2:
+    minimum_domain_score: 20.0
+    maximum_domain_evalue: 1.0e-25
+    minimum_hmm_coverage: 0.1
+  # HD1 minus HD2 best-domain bit score. Absolute differences below this
+  # margin are classified as ambiguous.
+  ambiguity_margin: 2.0
+  # A QC-only minimum number of residues before the selected structural HD
+  # domain. Zero leaves the biological threshold untuned.
+  minimum_pre_hd_aa: 10
+  # off ignores the QC, flag annotates it, require makes it a hard candidate
+  # eligibility condition.
+  pre_hd_filter_mode: "off"
+  ambiguous_filter_mode: flag
+  unclassified_filter_mode: require
+
+candidate_selection:
+  # Hard filters applied before evidence-aware ranking within each candidate.
+  minimum_overlap_bp: 1
+  minimum_core_fraction_covered: 0.5
+  minimum_expanded_fraction_covered: 0.5
+  maximum_internal_stop_codons: 0
+  # H is already 0..1. InterPro, N-terminal evidence, and protein length are
+  # normalized only among eligible alternatives for the same candidate.
+  scoring_weights:
+    hint_support: 0.35
+    interpro_homeodomain: 0.35
+    n_terminal: 0.20
+    protein_length: 0.10
+
+final_collection:
+  # These existing biological collection rules run after candidate selection.
+  accepted_hd_types: [HD1, HD2]
+  minimum_protein_length_aa: 100
+  maximum_internal_stop_codons: 0
+  require_complete_start: false
+  require_complete_stop: false
+
+execution:
+  total_cpus: null
+  maximum_parallel_work_units: null
+  fail_fast: false
+  overwrite: true
+  resume: false
+  fail_stage_on_work_unit_failure: true
+logging:
+  level: INFO
+provenance:
+  hash_outputs: true
+  verify_existing_outputs_on_resume: true

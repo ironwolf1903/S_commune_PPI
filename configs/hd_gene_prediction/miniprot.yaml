@@ -1,0 +1,81 @@
+# Input discovery. Paths and globs are resolved relative to this YAML file.
+inputs:
+  # One work unit is created for every FASTA record matched by these globs.
+  fasta_globs:
+     - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/regions/mat_Aa/*.fasta
+     - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/regions/mat_Ab/*.fasta
+  # Protein queries may be split across multiple FASTA files; IDs must be unique.
+  query_fastas:
+    - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/hd_genes_reference/Schizophyllum_commune/mat_Aa_reference.faa
+    - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/hd_genes_reference/Schizophyllum_commune/mat_Ab_reference.faa
+    - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/hd_genes_reference/Coprinopsis_cinerea/mat_Aa_references.faa
+    - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/hd_genes_reference/Coprinopsis_cinerea/mat_Ab_references.faa
+  # Optional fallbacks for records whose headers omit sample= or locus=.
+  default_sample: null
+  default_locus: null
+
+pipeline:
+  # All stages share this authoritative sample-centric pipeline root.
+  output_root: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction
+
+storage:
+  layout: sample_centric
+  minimize_file_count: true
+  write_empty_placeholder_files: false
+  preserve_raw_external_outputs: false
+  compress_large_text_outputs: false
+
+miniprot:
+  # Executable name on PATH or an explicit path.
+  executable: miniprot
+  # Threads used by each independently running miniprot process.
+  threads: 2
+  # Miniprot -j splice model.
+  splice_model: 1
+  # Miniprot -G maximum intron length in base pairs.
+  maximum_intron_bp: 400
+  # Miniprot -N maximum secondary alignments.
+  maximum_secondary_alignments: 50
+  # Miniprot --outn maximum emitted alignments.
+  maximum_output_alignments: 50
+  # Miniprot --outs minimum score relative to the best alignment.
+  minimum_relative_score: 0.3
+  # Miniprot --outc minimum query coverage for emitted alignments.
+  minimum_query_coverage_for_output: 0.3
+  # Miniprot -F frameshift/stop penalty.
+  frameshift_stop_penalty: 40
+  # Additional supported miniprot arguments inserted before index and queries.
+  extra_args: ["-J", "20", "-k", "5", "-C","1.5"]
+
+# Independent post-parsing filters. Every failed reason is retained.
+alignment_filter:
+  minimum_identity: 0.3
+  minimum_query_coverage: 0.3
+  minimum_aligned_query_aa: 100
+  maximum_frameshifts: 2
+  maximum_stop_codons: 0
+  maximum_intron_bp: 400
+
+execution:
+  # null uses SLURM_CPUS_PER_TASK, then os.cpu_count().
+  total_cpus: null
+  # Optional upper bound after accounting for threads per miniprot process.
+  maximum_parallel_work_units: null
+  # Stop submitting useful work after the first genuine unit failure.
+  fail_fast: false
+  # Replace invalidated per-contig stage-01 outputs before running.
+  overwrite: true
+  # Reuse only work units whose complete status and hashes validate.
+  resume: false
+
+logging:
+  # Python logging level: DEBUG, INFO, WARNING, ERROR, or CRITICAL.
+  level: INFO
+
+provenance:
+  # Hash source genomic and query FASTAs in the final manifest.
+  hash_inputs: true
+  # Hash required global and per-work-unit output files.
+  hash_outputs: true
+  # Recalculate recorded work-unit hashes before reuse.
+  verify_existing_outputs_on_resume: true

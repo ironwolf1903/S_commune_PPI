@@ -1,0 +1,13 @@
+name: prott5-embeddings
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pytorch=2.3
+  - pytorch-cuda=11.8
+  - transformers=4.41
+  - sentencepiece=0.2
+  - h5py=3.11
+  - numpy=1.26

@@ -1,0 +1,75 @@
+# Example stage-03 configuration. Relative paths resolve from this file.
+pipeline:
+  output_root: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction
+upstream:
+  candidates_manifest: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction/manifests/02_candidates.json
+  verify_hashes: true
+storage:
+  write_hints_table: false
+hints:
+  score:
+    missing_score_policy: error
+    default_score: null
+  priority_bins:
+    - {minimum_score: 0.00, maximum_score: 0.30, priority: 1}
+    - {minimum_score: 0.30, maximum_score: 0.50, priority: 2}
+    - {minimum_score: 0.50, maximum_score: 0.60, priority: 3}
+    - {minimum_score: 0.60, maximum_score: 0.80, priority: 4}
+    - {minimum_score: 0.80, maximum_score: 0.90, priority: 5}
+    - {minimum_score: 0.90, maximum_score: 1.00, priority: 6}
+phase_handling:
+  preserve_miniprot_cds_phase: true
+  missing_or_invalid_phase_policy: dot
+  preserve_phase_for_frameshifted_alignments: true
+candidate_structure_hints:
+  alignments:
+    enabled: true
+    # Emit all accepted parent groups with "all", or only the deterministic
+    # top N groups with a YAML integer >= 1. Numeric strings are invalid.
+    use: 3
+  alignment_aggregation:
+    passing_alignments_only: true
+    minimum_evidence_score: 0.3
+    minimum_query_coverage: 0.2
+    minimum_identity: 0.3
+    minimum_supporting_alignments: 1
+  adaptive_expansion:
+    enabled: true
+    base_boundary_uncertainty_bp: 30
+    n_terminal_intron_allowance_bp: 150
+    c_terminal_intron_allowance_bp: 100
+    maximum_expansion_bp: 1500
+  genicpart:
+    enabled: true
+    mode: expanded_only  # Or core_and_expanded.
+    expanded_score_fraction: 0.8
+  intron:
+    enabled: true
+    score_policy: parent_alignment
+    # Required on the 0-1 scale only when score_policy is fixed.
+    fixed_score: null
+  irpart:
+    enabled: true
+    minimum_reliable_intergenic_gap_bp: 100
+    emit_outer_irpart: true
+    outer_intergenic_hint_size_bp: 100
+    minimum_hint_length_bp: 20
+execution:
+  total_cpus: null
+  maximum_parallel_work_units: null
+  fail_fast: false
+  overwrite: true
+  resume: false
+logging:
+  level: INFO
+provenance:
+  hash_outputs: true
+  verify_existing_outputs_on_resume: true
+extrinsic_score_classes:
+  thresholds: [0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.85, 0.90, 0.95]
+  mapping: {minimum_score: 0.0, exponent: 0.5}
+  hint_types:
+    CDSpart: {minimum_log10_multiplier: 2.0, maximum_log10_multiplier: 12.0}
+    intron: {minimum_log10_multiplier: 0.0, maximum_log10_multiplier: 8.0}
+    genicpart: {minimum_log10_multiplier: 1.0, maximum_log10_multiplier: 8.0}
+    irpart: {minimum_log10_multiplier: 0.0, maximum_log10_multiplier: 3.0}

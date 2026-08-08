@@ -1,3 +1,6 @@
 .ppi_venv/
 data/
-
+.idea/
+.pytest_cache/
+SLURM_outs/
+hmmer/
