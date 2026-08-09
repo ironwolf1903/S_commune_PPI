@@ -1,4 +1,4 @@
-name: prott5-embeddings
+name: embeddings
 channels:
   - pytorch
   - nvidia
@@ -11,3 +11,4 @@ dependencies:
   - sentencepiece=0.2
   - h5py=3.11
   - numpy=1.26
+  - pyyaml=6.0

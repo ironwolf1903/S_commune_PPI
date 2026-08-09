@@ -8,6 +8,7 @@ export CONDA_ROOT="/dss/dsshome1/04/ra28fib/miniconda3"
 export MINIPROT_ENV="miniprot"
 export AUGUSTUS_ENV="augustus_env"
 export HMMER_ENV="hmmer_env"
+export EMBEDDINGS_ENV="embeddings_env"
 
 export AUGUSTUS_CONFIG_PATH="${CONDA_ROOT}/envs/${AUGUSTUS_ENV}/config"
 

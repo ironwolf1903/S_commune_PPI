@@ -43,8 +43,8 @@ candidate_grouping:
 
 candidate_neighborhoods:
   # Candidate proximity used to organize a local MAT region, not a window.
-  maximum_candidate_distance_bp: 3500
-  maximum_neighborhood_span_bp: 30000
+  maximum_candidate_distance_bp: 10000
+  maximum_neighborhood_span_bp: 50000
   maximum_candidates_per_neighborhood: 6
   # allow_mixed or same_strand.
   strand_policy: allow_mixed
