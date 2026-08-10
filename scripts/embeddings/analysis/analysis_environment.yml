@@ -1,0 +1,15 @@
+name: embedding-analysis
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy=1.26
+  - pandas>=2.2
+  - h5py>=3.11
+  - hdf5<2.2
+  - pyyaml>=6.0
+  - scikit-learn>=1.4
+  - umap-learn>=0.5.6
+  - scikit-fuzzy>=0.4.2
+  - matplotlib>=3.8
+  - pytest>=8.0
