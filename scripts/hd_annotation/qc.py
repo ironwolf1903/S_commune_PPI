@@ -23,14 +23,19 @@ class QCWarning:
 def build_qc_warnings(
     rows: Iterable[dict[str, object]],
     qc_config: QCConfig,
-    deeploc_enabled: bool,
+    deeploc_enabled: bool | None = None,
 ) -> list[QCWarning]:
+    """Build failure and descriptive biology warnings without altering annotations."""
+
+    del deeploc_enabled  # availability is represented per row
     warnings: list[QCWarning] = []
     for row in rows:
         input_name = str(row.get("input_name", ""))
         protein_id = str(row.get("protein_id", ""))
         has_hd = bool(row.get("has_homeodomain"))
-        hit_count = _to_int(row.get("number_of_detected_hd_hits")) or 0
+        raw_hit_count = _to_int(row.get("number_of_raw_hmm_hits")) or 0
+        candidate_count = _to_int(row.get("number_of_hd_candidates")) or 0
+        supporting_count = _to_int(row.get("number_of_supporting_hmms")) or 0
 
         if not has_hd:
             warnings.append(
@@ -42,26 +47,48 @@ def build_qc_warnings(
                 )
             )
 
-        if hit_count > 1:
+        if candidate_count > 1:
             warnings.append(
                 QCWarning(
                     input_name=input_name,
                     protein_id=protein_id,
-                    category="multiple_hd_hits",
-                    message=f"{hit_count} homeodomain hits passed thresholds.",
-                    value=hit_count,
+                    category="multiple_biological_hd_candidates",
+                    message=f"{candidate_count} non-overlapping biological HD candidates were detected.",
+                    value=candidate_count,
                 )
             )
 
-        hd_length = _to_float(row.get("homeodomain_length"))
+        if supporting_count > 1:
+            warnings.append(
+                QCWarning(
+                    input_name=input_name,
+                    protein_id=protein_id,
+                    category="multiple_hmms_support_same_hd",
+                    message=f"{supporting_count} configured HMMs support the selected biological HD.",
+                    value=supporting_count,
+                )
+            )
+
+        if _to_bool(row.get("hmm_header_type_disagreement")) is True:
+            warnings.append(
+                QCWarning(
+                    input_name=input_name,
+                    protein_id=protein_id,
+                    category="hmm_header_type_disagreement",
+                    message="The selected profile's configured expected HD type disagrees with the header annotation; the header type was retained.",
+                    value=row.get("selected_hmm", ""),
+                )
+            )
+
+        hd_length = _to_float(row.get("selected_hd_length"))
         if hd_length is not None:
             if hd_length < qc_config.unusually_short_hd:
                 warnings.append(
                     QCWarning(
                         input_name=input_name,
                         protein_id=protein_id,
-                        category="unusually_short_hd",
-                        message="Homeodomain length is shorter than the QC threshold.",
+                        category="unusually_short_hd_alignment",
+                        message="Selected HMM alignment is shorter than the QC threshold.",
                         value=hd_length,
                     )
                 )
@@ -70,8 +97,8 @@ def build_qc_warnings(
                     QCWarning(
                         input_name=input_name,
                         protein_id=protein_id,
-                        category="unusually_long_hd",
-                        message="Homeodomain length is longer than the QC threshold.",
+                        category="unusually_long_hd_alignment",
+                        message="Selected HMM alignment is longer than the QC threshold.",
                         value=hd_length,
                     )
                 )
@@ -85,6 +112,30 @@ def build_qc_warnings(
                     category="unusually_short_n_terminal_region",
                     message="N-terminal region before the selected homeodomain is shorter than the QC threshold.",
                     value=nterm_length,
+                )
+            )
+
+        coverage = _to_float(row.get("selected_hmm_coverage"))
+        if coverage is not None and coverage < qc_config.low_hmm_coverage:
+            warnings.append(
+                QCWarning(
+                    input_name=input_name,
+                    protein_id=protein_id,
+                    category="low_hmm_coverage",
+                    message="Selected alignment covers less of the HMM than the QC threshold.",
+                    value=coverage,
+                )
+            )
+
+        env_minus_alignment = _to_int(row.get("selected_env_minus_ali"))
+        if env_minus_alignment is not None and env_minus_alignment > qc_config.envelope_minus_alignment:
+            warnings.append(
+                QCWarning(
+                    input_name=input_name,
+                    protein_id=protein_id,
+                    category="envelope_much_larger_than_alignment",
+                    message="The representative HMM envelope is substantially broader than its alignment.",
+                    value=env_minus_alignment,
                 )
             )
 
@@ -103,36 +154,64 @@ def build_qc_warnings(
                     )
                 )
 
-        if deeploc_enabled:
-            has_signal = bool(row.get("has_putative_localization_signal"))
-            has_attention = bool(row.get("has_deeploc_attention"))
-            if not has_signal:
-                warnings.append(
-                    QCWarning(
-                        input_name=input_name,
-                        protein_id=protein_id,
-                        category="no_putative_localization_signal",
-                        message="DeepLoc did not predict nuclear localization or a putative localization-relevant attention region.",
-                    )
+        clipping_reason = str(row.get("clipping_reason", ""))
+        if clipping_reason == "disorder_overlaps_hd_retain_through_hd":
+            warnings.append(
+                QCWarning(
+                    input_name=input_name,
+                    protein_id=protein_id,
+                    category="disorder_overlaps_hd",
+                    message="MobiDB-lite disorder overlaps and extends beyond the selected HD; construct retains through HD end.",
                 )
-            if not has_attention:
-                warnings.append(
-                    QCWarning(
-                        input_name=input_name,
-                        protein_id=protein_id,
-                        category="no_deeploc_attention_region",
-                        message="No DeepLoc attention region passed the configured threshold.",
-                    )
+            )
+        if (
+            clipping_reason == "no_post_hd_disorder_keep_full_length"
+            and str(row.get("mobidb_status", "")).lower() == "predicted"
+        ):
+            warnings.append(
+                QCWarning(
+                    input_name=input_name,
+                    protein_id=protein_id,
+                    category="no_post_hd_disorder",
+                    message="No post-HD MobiDB-lite consensus disorder region was found; full length is retained.",
                 )
-            if not has_hd and not has_signal:
-                warnings.append(
-                    QCWarning(
-                        input_name=input_name,
-                        protein_id=protein_id,
-                        category="no_hd_and_no_nls",
-                        message="No homeodomain and no DeepLoc nuclear/putative localization signal were found.",
-                    )
+            )
+
+        deep_nls = _to_bool(row.get("deeploc_has_nls_signal"))
+        mono = _to_bool(row.get("cnls_monopartite_present"))
+        bipartite = _to_bool(row.get("cnls_bipartite_present"))
+        classical = None if mono is None or bipartite is None else mono or bipartite
+        if deep_nls is True and classical is False:
+            warnings.append(
+                QCWarning(
+                    input_name=input_name,
+                    protein_id=protein_id,
+                    category="deeploc_nls_without_classical_cnls",
+                    message="DeepLoc predicts an NLS sorting signal but cNLS Mapper predicts no classical motif.",
                 )
+            )
+        if deep_nls is False and classical is True:
+            warnings.append(
+                QCWarning(
+                    input_name=input_name,
+                    protein_id=protein_id,
+                    category="classical_cnls_without_deeploc_nls",
+                    message="cNLS Mapper predicts a classical motif but DeepLoc predicts no NLS sorting signal.",
+                )
+            )
+        if bipartite is not None:
+            warnings.append(
+                QCWarning(
+                    input_name=input_name,
+                    protein_id=protein_id,
+                    category="bipartite_cnls_present" if bipartite else "bipartite_cnls_absent",
+                    message=(
+                        "A bipartite classical NLS was predicted."
+                        if bipartite
+                        else "No bipartite classical NLS was predicted."
+                    ),
+                )
+            )
     return warnings
 
 
@@ -153,3 +232,13 @@ def _to_int(value: object) -> int | None:
         return None
     return int(numeric)
 
+
+def _to_bool(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in {"true", "1", "yes"}:
+        return True
+    if text in {"false", "0", "no"}:
+        return False
+    return None

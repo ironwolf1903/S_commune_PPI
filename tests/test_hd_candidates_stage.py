@@ -9,11 +9,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SRC = Path(__file__).parents[1] / "src"
+SRC = Path(__file__).parents[1] / "scripts"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from hd_gene_prediction.common.models import MiniprotAlignment
+from hd_gene_prediction.common.models import (
+    CandidateNeighborhood,
+    GeneCandidate,
+    MiniprotAlignment,
+)
 from hd_gene_prediction.common.provenance import (
     ManifestValidationError,
     atomic_write_json,
@@ -44,6 +48,7 @@ class CandidateStageTests(unittest.TestCase):
             "source_record_index": "1",
         }
         self.config = {
+            "sublocus_reassignment": {"enabled": True},
             "candidate_grouping": {
                 "require_same_strand": True, "minimum_overlap_bp": 1,
                 "minimum_overlap_fraction": 0.0, "maximum_gap_bp": 50,
@@ -70,6 +75,38 @@ class CandidateStageTests(unittest.TestCase):
                 "on_excess_neighborhoods": "apply_policy_and_alert",
             },
         }
+
+    def vote(
+        self, query_ids: tuple[str, ...], original: str = "mat_Ab",
+        enabled: bool = True, suffix: str = "1",
+    ) -> dict[str, object]:
+        """Run one neighborhood-level unique-query vote fixture."""
+        record = dict(self.record, locus=original)
+        candidate = GeneCandidate(
+            candidate_id=f"cand{suffix}", work_unit_id="record_key",
+            record_key="record_key", sample="S", locus=original,
+            source_fasta=self.root / "source.fasta", source_record="ctg",
+            scaffold="ctg", region_type="full_scaffold", strand="+",
+            start=100, end=200, span_bp=100, alignment_ids=("a",),
+            query_ids=query_ids, alignment_count=1,
+            distinct_query_count=len(set(query_ids)), best_alignment_id="a",
+            best_evidence_score=0.8, maximum_query_coverage=0.8,
+            maximum_identity=0.8, maximum_aligned_query_aa=80,
+            minimum_frameshifts=0, minimum_stop_codons=0,
+        )
+        neighborhood = CandidateNeighborhood(
+            neighborhood_id=f"nbhd{suffix}", work_unit_id="record_key",
+            record_key="record_key", sample="S", locus=original,
+            source_fasta=self.root / "source.fasta", source_record="ctg",
+            scaffold="ctg", region_type="full_scaffold", strand_summary="+",
+            start=100, end=200, span_bp=100,
+            candidate_ids=(candidate.candidate_id,), candidate_count=1,
+            distinct_query_ids=query_ids, best_evidence_score=0.8,
+            selected=True,
+        )
+        return STAGE.classify_selected_neighborhood_sublocus(
+            record, neighborhood, {candidate.candidate_id: candidate}, enabled
+        )[0]
 
     def tearDown(self) -> None:
         """Remove isolated test state."""
@@ -136,6 +173,45 @@ class CandidateStageTests(unittest.TestCase):
         with self.assertRaises(ManifestValidationError):
             validate_upstream_manifest(self.root / "missing.json", "01_miniprot")
 
+    def test_no_hit_entries_are_ignored_without_per_contig_files(self) -> None:
+        """Keep Stage-02 eligibility independent of Stage-01 file cleanup."""
+        manifest_path = self.root / "manifests/01_miniprot.json"
+        absent = "samples/S/mat_Aa/absent/contig_manifest.json"
+        retained = self.root / "samples/S/mat_Aa/retained/contig_manifest.json"
+        retained.parent.mkdir(parents=True)
+        # Deliberately invalid content proves the no-hit entry is skipped before
+        # Stage 02 attempts to load optional retained debugging files.
+        retained.write_text("not read for a no-hit entry\n", encoding="utf-8")
+        manifest = {
+            "work_units": [
+                {
+                    "work_unit_id": "cleaned",
+                    "status": "no_hit",
+                    "contig_manifest": absent,
+                },
+                {
+                    "work_unit_id": "debug-retained",
+                    "status": "no_hit",
+                    "contig_manifest": str(retained.relative_to(self.root)),
+                },
+                {
+                    "work_unit_id": "errored",
+                    "status": "failed",
+                    "contig_manifest": str(retained.relative_to(self.root)),
+                },
+                {
+                    "work_unit_id": "interrupted",
+                    "status": "interrupted",
+                    "contig_manifest": str(retained.relative_to(self.root)),
+                },
+            ]
+        }
+        records, alignments = STAGE.load_sample_centric_upstream(
+            manifest, manifest_path
+        )
+        self.assertEqual(records, {})
+        self.assertEqual(alignments, {})
+
     def test_empty_record_and_empty_selection_are_safe(self) -> None:
         """Return successful empty state without calling min or max."""
         result = STAGE.process_record(self.record, [], self.config)
@@ -160,6 +236,55 @@ class CandidateStageTests(unittest.TestCase):
         self.assertEqual(candidates[0].alignment_count, 2)
         self.assertEqual(sum(item.alignment_count for item in candidates), len(members))
         self.assertIn(1, [item.alignment_count for item in candidates])
+
+    def test_unique_query_sublocus_votes_and_outgroup_exclusion(self) -> None:
+        """Reassign by unique Aa/Ab IDs while excluding every outgroup hit."""
+        cases = (
+            (("Aa1_x",) * 5, "mat_Ab", "mat_Aa"),
+            (("Ab1_x",) * 4, "mat_Aa", "mat_Ab"),
+            (("Aa1", "Aa2", "Aa3", "Aa4", "Aa5", "Ab1"), "mat_Ab", "mat_Aa"),
+            (("Aa1", "Ab1", "Ab2", "Ab3", "Ab4", "Ab5"), "mat_Aa", "mat_Ab"),
+        )
+        for query_ids, original, expected in cases:
+            with self.subTest(query_ids=query_ids, original=original):
+                row = self.vote(query_ids, original)
+                self.assertEqual(row["inferred_sublocus"], expected)
+
+        duplicated = self.vote(
+            ("Aa1_x", "Aa1_x", "Aa2_x", "Coprinus_beta", "Coprinus_beta"),
+            "mat_Ab",
+        )
+        self.assertEqual(duplicated["aa_query_count"], 2)
+        self.assertEqual(duplicated["ab_query_count"], 0)
+        self.assertEqual(duplicated["outgroup_query_count"], 1)
+        self.assertEqual(duplicated["inferred_sublocus"], "mat_Aa")
+        self.assertIn("outgroup_support_present", duplicated["warning"])
+
+        outgroup_only = self.vote(
+            ("Coprinus_alpha", "Coprinus_beta"), "mat_Aa"
+        )
+        self.assertEqual(outgroup_only["inferred_sublocus"], "mat_Aa")
+        self.assertIn(
+            "no_schizophyllum_support_original_retained",
+            outgroup_only["warning"],
+        )
+
+        tied = self.vote(("Aa1_x", "Ab1_x"), "mat_Ab")
+        self.assertEqual(tied["inferred_sublocus"], "mat_Ab")
+        self.assertFalse(tied["reassigned"] == "true")
+        self.assertIn("ambiguous_equal_support", tied["warning"])
+
+        disabled = self.vote(("Aa1_x", "Aa2_x"), "mat_Ab", False)
+        self.assertEqual(disabled["inferred_sublocus"], "mat_Ab")
+        self.assertIn("reassignment_disabled", disabled["warning"])
+
+    def test_two_neighborhoods_on_one_scaffold_vote_independently(self) -> None:
+        """Do not move a complete scaffold when neighborhoods disagree."""
+        aa = self.vote(("Aa1_x", "Aa2_x"), "mat_Ab", suffix="aa")
+        ab = self.vote(("Ab1_x", "Ab2_x"), "mat_Ab", suffix="ab")
+        self.assertEqual(aa["scaffold"], ab["scaffold"])
+        self.assertEqual(aa["inferred_sublocus"], "mat_Aa")
+        self.assertEqual(ab["inferred_sublocus"], "mat_Ab")
 
     def test_bridge_cannot_exceed_candidate_span(self) -> None:
         """Prevent transitive proximity from violating the hard span bound."""

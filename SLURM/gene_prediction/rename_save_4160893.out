@@ -1,0 +1,20 @@
+Stage: 05_rename_and_save
+Configuration: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/configs/hd_gene_prediction/stage_yamls/rename_and_save.yaml
+Conda environment: miniprot
+Python executable: /dss/dsshome1/04/ra28fib/miniconda3/envs/miniprot/bin/python
+Slurm job ID: 4160893
+Host: hlegr1409n02
+Started: 2026-09-04T08:21:39+02:00
+2026-09-04 08:22:06,874 INFO FASTA records read: 906
+2026-09-04 08:22:06,874 INFO Aa records written: 291
+2026-09-04 08:22:06,874 INFO Ab records written: 615
+2026-09-04 08:22:06,874 INFO lookup mappings loaded: 155
+2026-09-04 08:22:06,875 INFO unique lookup accessions: 148
+2026-09-04 08:22:06,875 INFO lookup accessions used: 111
+2026-09-04 08:22:06,875 INFO unused lookup accessions: 37
+2026-09-04 08:22:06,875 INFO records resolved from accession: 730
+2026-09-04 08:22:06,875 INFO records using supplied strain name: 176
+2026-09-04 08:22:06,875 INFO unresolved-accession fallback records: 0
+2026-09-04 08:22:06,875 INFO identical lookup duplicates skipped: 7
+2026-09-04 08:22:06,875 INFO warnings: 0
+Completed: 2026-09-04T08:22:06+02:00

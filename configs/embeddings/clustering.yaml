@@ -1,0 +1,83 @@
+# Example analysis choices, not scientifically preferred defaults.
+inputs_file: analysis_inputs.yaml
+output_dir: ../../data/processed/embedding_analysis/clustering
+overwrite: true
+
+clustering_runs:
+  hdbscan_native:
+    reduction:
+      method: none
+    algorithm:
+      method: hdbscan
+      min_cluster_size: 10
+      min_samples: 5
+      metric: cosine
+      cluster_selection_epsilon: 0.1
+
+  hdbscan_pca50:
+    reduction:
+      method: pca
+      dimensions: 50
+    algorithm:
+      method: hdbscan
+      min_cluster_size: 10
+      cluster_selection_epsilon: 0.1
+      metric: cosine
+
+  hdbscan_umap30:
+    reduction:
+      method: umap
+      dimensions: 30
+      n_neighbors: 15
+      min_dist: 0.0
+      metric: cosine
+      random_state: 42
+    algorithm:
+      method: hdbscan
+      min_cluster_size: 10
+      cluster_selection_epsilon: 0.1
+      metric: euclidean
+  
+  hdbscan_umap10:
+    reduction:
+      method: umap
+      dimensions: 10
+      n_neighbors: 15
+      min_dist: 0.0
+      metric: cosine
+      random_state: 42
+    algorithm:
+      method: hdbscan
+      min_cluster_size: 10
+      metric: euclidean
+      cluster_selection_epsilon: 0.1
+
+#  fuzzy_umap10:
+#     reduction:
+#       method: umap
+#       dimensions: 10
+#       n_neighbors: 15
+#       min_dist: 0.0
+#       metric: cosine
+#       random_state: 42
+#     algorithm:
+#       method: fuzzy_cmeans
+#       n_clusters: 10
+#       fuzziness: 2.0
+#       tolerance: 0.005
+#       max_iter: 1000
+#       seed: 42
+
+# reference_only is the per-run default. Set outgroup_mode: include inside a
+# run only for an explicit exploratory fit that lets outgroups affect clusters.
+
+outgroup_normalization:
+  mode: nearest_compatible
+
+heatmaps:
+  formats: [png]
+  annotate: true
+
+# null uses SLURM_CPUS_PER_TASK when present and otherwise one safe local job.
+execution:
+  total_cpus: null

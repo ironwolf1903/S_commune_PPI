@@ -1,0 +1,39 @@
+# Shared pooled-embedding inputs for clustering.yaml and plotting.yaml.
+# Paths are relative to this file. Dataset names are provenance labels only.
+inputs:
+  schizophyllum_matAa_pred:
+    embedding_h5: ../../data/raw/embeddings/Schizophyllum_commune/predicted/mat_Aa/per_protein_embeddings.h5
+    metadata_tsv: ../../data/raw/embeddings/Schizophyllum_commune/predicted/mat_Aa/metadata.tsv
+    role: target
+    biological_class: mat_Aa
+
+  schizophyllum_matAb_pred:
+    embedding_h5: ../../data/raw/embeddings/Schizophyllum_commune/predicted/mat_Ab/per_protein_embeddings.h5
+    metadata_tsv: ../../data/raw/embeddings/Schizophyllum_commune/predicted/mat_Ab/metadata.tsv
+    role: target
+    biological_class: mat_Ab
+
+  schizophyllum_matAa_ref:
+    embedding_h5: ../../data/raw/embeddings/Schizophyllum_commune/reference/mat_Aa/per_protein_embeddings.h5
+    metadata_tsv: ../../data/raw/embeddings/Schizophyllum_commune/reference/mat_Aa/metadata.tsv
+    role: target
+    biological_class: mat_Aa
+
+  schizophyllum_matAb_ref:
+    embedding_h5: ../../data/raw/embeddings/Schizophyllum_commune/reference/mat_Ab/per_protein_embeddings.h5
+    metadata_tsv: ../../data/raw/embeddings/Schizophyllum_commune/reference/mat_Ab/metadata.tsv
+    role: target
+    biological_class: mat_Ab
+
+  coprinopsis_matAa:
+    embedding_h5: ../../data/raw/embeddings/Coprinopsis_cinerea/reference/mat_Aa/per_protein_embeddings.h5
+    metadata_tsv: ../../data/raw/embeddings/Coprinopsis_cinerea/reference/mat_Aa/metadata.tsv
+    role: outgroup
+    biological_class: outgroup
+
+  coprinopsis_matAb:
+    embedding_h5: ../../data/raw/embeddings/Coprinopsis_cinerea/reference/mat_Ab/per_protein_embeddings.h5
+    metadata_tsv: ../../data/raw/embeddings/Coprinopsis_cinerea/reference/mat_Ab/metadata.tsv
+    role: outgroup
+    biological_class: outgroup
+

@@ -17,7 +17,9 @@ four source-``P`` evidence types into each existing per-contig ``hints.gff3``:
 
 Authoritative candidate metadata is written independently of every optional
 hint type. All accepted candidate members remain available to discovery and
-terminal expansion; all/top-N selection limits structural hints only.
+support provenance; one deterministically ranked parent alignment supplies
+both terminal query coordinates. All/top-N selection limits structural hints
+only and does not alter the representative boundary rule.
 ``irpart`` is deliberately weaker evidence than ``genicpart`` in the AUGUSTUS
 extrinsic configuration: candidate occupancy is directly supported by grouped
 protein alignments, whereas intergenic status is inferred from the sequence
@@ -136,13 +138,20 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "minimum_evidence_score": 0.50,
             "minimum_query_coverage": 0.20,
             "minimum_identity": None,
-            "minimum_supporting_alignments": 1,
         },
         "adaptive_expansion": {
             "enabled": True,
+            "terminal_estimation": {
+                "representative_weights": {
+                    "identity": 0.5,
+                    "query_coverage": 0.5,
+                },
+            },
             "base_boundary_uncertainty_bp": 30,
-            "n_terminal_intron_allowance_bp": 150,
-            "c_terminal_intron_allowance_bp": 100,
+            "dynamic_intron_allowance": {
+                "shape": 2.0,
+                "maximum_bp": 500,
+            },
             "maximum_expansion_bp": 1500,
         },
         "genicpart": {
@@ -199,8 +208,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
 }
 
-TERMINAL_REQUEST_POLICY = "most_complete_reliable"
-
 # Every schema leaf is classified explicitly. Adding a default without adding
 # it here makes the automated schema audit fail instead of creating another
 # accepted-but-ineffective option.
@@ -236,11 +243,14 @@ RUNTIME_CONFIG_PATHS = frozenset({
     "candidate_structure_hints.alignment_aggregation.minimum_evidence_score",
     "candidate_structure_hints.alignment_aggregation.minimum_query_coverage",
     "candidate_structure_hints.alignment_aggregation.minimum_identity",
-    "candidate_structure_hints.alignment_aggregation.minimum_supporting_alignments",
     "candidate_structure_hints.adaptive_expansion.enabled",
+    "candidate_structure_hints.adaptive_expansion.terminal_estimation."
+    "representative_weights.identity",
+    "candidate_structure_hints.adaptive_expansion.terminal_estimation."
+    "representative_weights.query_coverage",
     "candidate_structure_hints.adaptive_expansion.base_boundary_uncertainty_bp",
-    "candidate_structure_hints.adaptive_expansion.n_terminal_intron_allowance_bp",
-    "candidate_structure_hints.adaptive_expansion.c_terminal_intron_allowance_bp",
+    "candidate_structure_hints.adaptive_expansion.dynamic_intron_allowance.shape",
+    "candidate_structure_hints.adaptive_expansion.dynamic_intron_allowance.maximum_bp",
     "candidate_structure_hints.adaptive_expansion.maximum_expansion_bp",
     "candidate_structure_hints.genicpart.enabled",
     "candidate_structure_hints.genicpart.mode",
@@ -298,8 +308,8 @@ STATISTIC_KEYS = (
     "candidate_genicpart_count",
     "n_terminal_expansion_count",
     "c_terminal_expansion_count",
-    "total_requested_expansion_bp",
-    "total_allocated_expansion_bp",
+    "total_additional_request_beyond_core_bp",
+    "total_allocated_additional_bp",
     "expansions_clipped_by_contig_edge",
     "expansions_reduced_by_neighbor_competition",
     "reliable_internal_intergenic_gap_count",
@@ -320,7 +330,8 @@ STATISTIC_KEYS = (
 )
 
 DIAGNOSTIC_COLUMNS = (
-    "sample", "locus", "contig", "record_key", "candidate_id", "strand",
+    "sample", "locus", "original_sublocus", "inferred_sublocus",
+    "contig", "record_key", "candidate_id", "strand",
     "core_start_0based", "core_end_0based_exclusive", "core_start_1based",
     "core_end_1based_inclusive", "expanded_start_0based",
     "expanded_end_0based_exclusive", "expanded_start_1based",
@@ -331,9 +342,26 @@ DIAGNOSTIC_COLUMNS = (
     "maximum_reliable_query_end_exclusive", "query_length_used",
     "n_terminal_query_id", "n_terminal_alignment_id",
     "c_terminal_query_id", "c_terminal_alignment_id",
-    "missing_n_terminal_aa", "missing_c_terminal_aa",
-    "requested_n_terminal_expansion_bp", "requested_c_terminal_expansion_bp",
-    "allocated_n_terminal_expansion_bp", "allocated_c_terminal_expansion_bp",
+    "representative_query_id", "representative_alignment_id",
+    "representative_identity", "representative_query_coverage",
+    "representative_composite_score", "representative_genomic_start_0based",
+    "representative_genomic_end_0based_exclusive",
+    "query_length_aa", "query_start_0based", "query_end_0based_exclusive",
+    "missing_n_aa", "missing_c_aa",
+    "missing_n_fraction", "missing_c_fraction",
+    "n_missing_coding_bp", "c_missing_coding_bp",
+    "n_dynamic_intron_allowance_bp", "c_dynamic_intron_allowance_bp",
+    "n_projection_uncapped_bp", "c_projection_uncapped_bp",
+    "n_projection_capped_bp", "c_projection_capped_bp",
+    "n_representative_anchor_0based", "c_representative_anchor_0based",
+    "n_predicted_boundary_0based", "c_predicted_boundary_0based",
+    "n_core_boundary_0based", "c_core_boundary_0based",
+    "n_additional_request_beyond_core_bp",
+    "c_additional_request_beyond_core_bp",
+    "n_allocated_additional_bp", "c_allocated_additional_bp",
+    "n_final_boundary_0based", "c_final_boundary_0based",
+    "n_projection_capped", "c_projection_capped",
+    "n_contig_edge_clipped", "c_contig_edge_clipped",
     "left_neighbor_candidate_id",
     "right_neighbor_candidate_id", "left_original_gap_bp",
     "right_original_gap_bp", "left_final_gap_bp", "right_final_gap_bp",
@@ -343,10 +371,6 @@ DIAGNOSTIC_COLUMNS = (
     "phase_2_count", "missing_phase_count", "invalid_phase_count",
     "frameshift_associated_cdspart_count", "cdspart_dot_phase_count",
     "alignment_ids_used", "query_ids_used",
-    "minimum_reliable_query_start", "maximum_reliable_query_end",
-    "missing_N_aa", "missing_C_aa",
-    "requested_N_expansion_bp", "requested_C_expansion_bp",
-    "genomic_left_request_bp", "genomic_right_request_bp",
     "left_neighbor_id", "right_neighbor_id", "gap_facing_side",
     "gap_facing_request_bp", "allocated_gap_facing_bp",
     "clipping_or_competition_reason",
@@ -472,6 +496,8 @@ class _CandidatePlan:
     end: int
     strand: str
     score: float
+    original_sublocus: str
+    inferred_sublocus: str
     reliable_alignment_count: int = 0
     distinct_query_count: int = 0
     reliable_alignment_ids: tuple[str, ...] = ()
@@ -480,10 +506,34 @@ class _CandidatePlan:
     maximum_query_end: int | None = None
     n_estimate: _TerminalEstimate | None = None
     c_estimate: _TerminalEstimate | None = None
-    requested_n: int = 0
-    requested_c: int = 0
-    allocated_n: int = 0
-    allocated_c: int = 0
+    representative_alignment_id: str = ""
+    representative_query_id: str = ""
+    representative_identity: float | None = None
+    representative_query_coverage: float = 0.0
+    representative_composite_score: float = 0.0
+    representative_genomic_start: int | None = None
+    representative_genomic_end: int | None = None
+    query_length_aa: int = 0
+    query_start: int = 0
+    query_end: int = 0
+    missing_n_fraction: float = 0.0
+    missing_c_fraction: float = 0.0
+    n_missing_coding_bp: int = 0
+    c_missing_coding_bp: int = 0
+    n_dynamic_intron_allowance_bp: float = 0.0
+    c_dynamic_intron_allowance_bp: float = 0.0
+    n_projection_uncapped_bp: float = 0.0
+    c_projection_uncapped_bp: float = 0.0
+    n_projection_capped_bp: int = 0
+    c_projection_capped_bp: int = 0
+    n_representative_anchor: int | None = None
+    c_representative_anchor: int | None = None
+    n_predicted_boundary: int | None = None
+    c_predicted_boundary: int | None = None
+    n_additional_request_bp: int = 0
+    c_additional_request_bp: int = 0
+    n_allocated_additional_bp: int = 0
+    c_allocated_additional_bp: int = 0
     n_reason: str = ""
     c_reason: str = ""
     left_neighbor: str = ""
@@ -550,27 +600,54 @@ def _validate_candidate_structure_config(config: dict[str, Any]) -> None:
             raise HintConfigurationError(
                 "alignment_aggregation.minimum_identity must be null or 0-1"
             )
-    _require_int(
-        aggregation,
-        "minimum_supporting_alignments",
-        1,
-        "candidate_structure_hints.alignment_aggregation."
-        "minimum_supporting_alignments",
-    )
     expansion = config["adaptive_expansion"]
     _require_bool(
         expansion, "enabled", "candidate_structure_hints.adaptive_expansion.enabled"
     )
+    weights = expansion["terminal_estimation"]["representative_weights"]
+    for key in ("identity", "query_coverage"):
+        value = weights[key]
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or value < 0
+        ):
+            raise HintConfigurationError(
+                "candidate_structure_hints.adaptive_expansion.terminal_estimation."
+                f"representative_weights.{key} must be a number >= 0"
+            )
+        weights[key] = float(value)
+    if not math.isclose(
+        weights["identity"] + weights["query_coverage"],
+        1.0,
+        rel_tol=0.0,
+        abs_tol=1e-9,
+    ):
+        raise HintConfigurationError(
+            "candidate_structure_hints.adaptive_expansion.terminal_estimation."
+            "representative_weights must sum to 1.0"
+        )
     for key, minimum in {
         "base_boundary_uncertainty_bp": 0,
-        "n_terminal_intron_allowance_bp": 0,
-        "c_terminal_intron_allowance_bp": 0,
         "maximum_expansion_bp": 1,
     }.items():
         _require_int(
             expansion, key, minimum,
             f"candidate_structure_hints.adaptive_expansion.{key}",
         )
+    dynamic = expansion["dynamic_intron_allowance"]
+    shape = dynamic["shape"]
+    if isinstance(shape, bool) or not isinstance(shape, (int, float)) or shape <= 0:
+        raise HintConfigurationError(
+            "candidate_structure_hints.adaptive_expansion."
+            "dynamic_intron_allowance.shape must be a number > 0"
+        )
+    dynamic["shape"] = float(shape)
+    _require_int(
+        dynamic, "maximum_bp", 0,
+        "candidate_structure_hints.adaptive_expansion."
+        "dynamic_intron_allowance.maximum_bp",
+    )
     genicpart = config["genicpart"]
     _require_bool(
         genicpart, "enabled", "candidate_structure_hints.genicpart.enabled"
@@ -1366,6 +1443,9 @@ def load_upstream_data(
                     "end_0based_exclusive",
                     "strand",
                     "best_evidence_score",
+                    "original_sublocus",
+                    "inferred_sublocus",
+                    "reassigned",
                 ),
             ):
                 candidate_id = row["candidate_id"]
@@ -1953,7 +2033,6 @@ def _parse_candidate_plan(
     candidate: dict[str, str],
     neighborhood_id: str,
     sequence_length: int,
-    score_config: dict[str, Any],
 ) -> _CandidatePlan:
     """Validate one stage-02 candidate and initialize its adaptive plan.
 
@@ -1964,7 +2043,6 @@ def _parse_candidate_plan(
         candidate: Recorded stage-02 candidate row.
         neighborhood_id: Owning selected neighborhood.
         sequence_length: Complete contig length in base pairs.
-        score_config: Valid normalized score range.
 
     Returns:
         Mutable candidate expansion plan.
@@ -1993,21 +2071,18 @@ def _parse_candidate_plan(
         )
     if not 0.0 <= score <= 1.0:
         raise ValueError(
-            f"{candidate_id}: best_evidence_score={score} lies outside "
-            f"[{score_config['minimum']}, {score_config['maximum']}]"
-        )
-    if not 0.0 <= score <= 1.0:
-        raise ValueError(
             f"{candidate_id}: best_evidence_score must remain on the 0-1 scale"
         )
     return _CandidatePlan(
-        candidate_id,
-        neighborhood_id,
-        candidate["scaffold"],
-        start,
-        end,
-        strand,
-        score,
+        candidate_id=candidate_id,
+        neighborhood_id=neighborhood_id,
+        scaffold=candidate["scaffold"],
+        start=start,
+        end=end,
+        strand=strand,
+        score=score,
+        original_sublocus=candidate.get("original_sublocus", candidate.get("locus", "")),
+        inferred_sublocus=candidate.get("inferred_sublocus", candidate.get("locus", "")),
     )
 
 
@@ -2043,51 +2118,156 @@ def _alignment_is_reliable(
     return True
 
 
-def _responsible_alignment(
-    alignments: Sequence[_AlignmentEvidence], terminal: str, position: int
-) -> _AlignmentEvidence:
-    """Select a deterministic strongest alignment tied at a terminal boundary."""
-    candidates = [
-        item for item in alignments
-        if (item.query_start if terminal == "N" else item.query_end) == position
-    ]
-    return sorted(
-        candidates,
-        key=lambda item: (
-            -(item.evidence_score or 0.0),
-            -item.query_coverage,
-            -(item.identity if item.identity is not None else -1.0),
-            item.alignment_id,
-        ),
-    )[0]
+def dynamic_intron_fraction(missing_fraction: float, shape: float) -> float:
+    """Return the normalized saturating-exponential uncertainty fraction.
 
-
-def _select_most_complete_terminal_estimate(
-    estimates: list[_TerminalEstimate],
-    policy: str,
-) -> _TerminalEstimate | None:
-    """Select the smallest supported missing-residue estimate.
-
-    Each estimate has already combined alignments only within one query ID and
-    one query length. Selecting the smallest missing count across those
-    per-query estimates means any reliable query reaching a biological
-    terminus establishes its completeness; a later-starting or earlier-ending
-    query cannot override it.
+    ``(1-exp(-k*x))/(1-exp(-k))`` maps missing query fraction ``x`` from
+    exactly zero to exactly one while remaining monotonic for positive ``k``.
     """
-    if policy != "most_complete_reliable":
-        raise ValueError(f"Unsupported validated terminal policy: {policy!r}")
-    if not estimates:
-        return None
-    return sorted(
-        estimates,
-        key=lambda item: (
-            item.missing_aa,
-            -item.support_count,
-            item.query_id,
-            item.alignment_id,
-            item.query_length,
-        ),
-    )[0]
+    if not 0.0 <= missing_fraction <= 1.0:
+        raise ValueError("missing_fraction must lie in [0, 1]")
+    if shape <= 0:
+        raise ValueError("shape must be positive")
+    if missing_fraction == 0.0:
+        return 0.0
+    if missing_fraction == 1.0:
+        return 1.0
+    return (1.0 - math.exp(-shape * missing_fraction)) / (
+        1.0 - math.exp(-shape)
+    )
+
+
+def _representative_terminal_alignment(
+    alignments: Sequence[_AlignmentEvidence],
+    weights: dict[str, float],
+) -> _AlignmentEvidence:
+    """Choose one deterministic parent alignment for both terminal requests.
+
+    Complete parent alignments, never CDS children, are ranked by fewer stops,
+    fewer frameshifts, higher weighted identity/coverage composite, longer
+    aligned query, higher alignment score, and stable alignment ID.
+    """
+    return min(alignments, key=lambda item: (
+        item.stop_codons,
+        item.frameshifts,
+        -_representative_composite_score(item, weights),
+        -item.aligned_query_aa,
+        -(item.alignment_score if item.alignment_score is not None else float("-inf")),
+        item.alignment_id,
+    ))
+
+
+def _representative_composite_score(
+    alignment: _AlignmentEvidence,
+    weights: dict[str, float],
+) -> float:
+    """Return the configured identity/coverage score for one parent.
+
+    Missing identity is conservatively treated as zero. Reliability filters
+    run before this function and may independently require identity.
+    """
+    identity = alignment.identity if alignment.identity is not None else 0.0
+    return (
+        weights["identity"] * identity
+        + weights["query_coverage"] * alignment.query_coverage
+    )
+
+
+def _representative_genomic_span(
+    alignment: _AlignmentEvidence,
+    plan: _CandidatePlan,
+) -> tuple[int, int]:
+    """Return the exact half-open CDS span used as projection anchors."""
+    if alignment.scaffold != plan.scaffold:
+        raise ValueError(
+            f"{alignment.alignment_id}: scaffold {alignment.scaffold!r} "
+            f"differs from candidate scaffold {plan.scaffold!r}"
+        )
+    if alignment.strand != plan.strand:
+        raise ValueError(
+            f"{alignment.alignment_id}: strand {alignment.strand!r} differs "
+            f"from candidate strand {plan.strand!r}"
+        )
+    if not alignment.cds_intervals:
+        raise ValueError(
+            f"{alignment.alignment_id}: representative alignment has no CDS intervals"
+        )
+    invalid = [
+        (start, end) for start, end in alignment.cds_intervals
+        if start < 0 or start >= end
+    ]
+    if invalid:
+        raise ValueError(
+            f"{alignment.alignment_id}: invalid representative CDS interval(s): "
+            f"{invalid}"
+        )
+    return (
+        min(start for start, _ in alignment.cds_intervals),
+        max(end for _, end in alignment.cds_intervals),
+    )
+
+
+def _terminal_direction(strand: str, terminal: str) -> int:
+    """Return -1 for genomic-left projection and +1 for genomic-right."""
+    if strand not in {"+", "-"} or terminal not in {"N", "C"}:
+        raise ValueError(f"Invalid strand/terminal: {strand!r}/{terminal!r}")
+    if strand == "+":
+        return -1 if terminal == "N" else 1
+    return 1 if terminal == "N" else -1
+
+
+def _terminal_core_boundary(plan: _CandidatePlan, terminal: str) -> int:
+    """Return the Stage-02 core boundary facing one biological terminus."""
+    return plan.start if _terminal_direction(plan.strand, terminal) < 0 else plan.end
+
+
+def _set_terminal_projection(
+    plan: _CandidatePlan,
+    terminal: str,
+    missing_aa: int,
+    expansion: dict[str, Any],
+) -> None:
+    """Project one terminus from its representative CDS boundary.
+
+    The projection distance is capped relative to the representative anchor.
+    Only the portion lying outside the Stage-02 core becomes an allocation
+    request for contig clipping or neighbor competition.
+    """
+    prefix = terminal.lower()
+    missing_fraction = missing_aa / plan.query_length_aa
+    missing_coding_bp = missing_aa * 3
+    dynamic = expansion["dynamic_intron_allowance"]
+    intron_allowance = dynamic["maximum_bp"] * dynamic_intron_fraction(
+        missing_fraction, dynamic["shape"]
+    )
+    uncapped = (
+        missing_coding_bp
+        + expansion["base_boundary_uncertainty_bp"]
+        + intron_allowance
+    )
+    capped = min(math.ceil(uncapped), expansion["maximum_expansion_bp"])
+    direction = _terminal_direction(plan.strand, terminal)
+    anchor = (
+        plan.representative_genomic_start
+        if direction < 0 else plan.representative_genomic_end
+    )
+    if anchor is None:
+        raise ValueError(f"{plan.candidate_id}: missing representative anchor")
+    predicted = anchor + direction * capped
+    core_boundary = _terminal_core_boundary(plan, terminal)
+    additional = (
+        max(0, core_boundary - predicted)
+        if direction < 0
+        else max(0, predicted - core_boundary)
+    )
+    setattr(plan, f"missing_{prefix}_fraction", missing_fraction)
+    setattr(plan, f"{prefix}_missing_coding_bp", missing_coding_bp)
+    setattr(plan, f"{prefix}_dynamic_intron_allowance_bp", intron_allowance)
+    setattr(plan, f"{prefix}_projection_uncapped_bp", uncapped)
+    setattr(plan, f"{prefix}_projection_capped_bp", capped)
+    setattr(plan, f"{prefix}_representative_anchor", anchor)
+    setattr(plan, f"{prefix}_predicted_boundary", predicted)
+    setattr(plan, f"{prefix}_additional_request_bp", additional)
 
 
 def _aggregate_terminal_evidence(
@@ -2096,11 +2276,12 @@ def _aggregate_terminal_evidence(
     aggregation: dict[str, Any],
     expansion: dict[str, Any],
 ) -> None:
-    """Aggregate query intervals per query without mixing unrelated lengths.
+    """Use one best parent alignment to calculate independent N/C expansion.
 
-    Stage-01 query intervals are zero-based half-open. Thus missing N-terminal
-    amino acids equal the minimum reached query start, while missing C-terminal
-    amino acids equal query length minus the maximum reached query end.
+    All reliable alignments remain in support provenance, but only the
+    deterministic representative supplies query coordinates. Stage-01 query
+    intervals are zero-based half-open internally, so missing N residues equal
+    ``query_start`` and missing C residues equal ``query_length-query_end``.
     """
     reliable = [
         item for item in alignments if _alignment_is_reliable(item, aggregation)
@@ -2108,29 +2289,11 @@ def _aggregate_terminal_evidence(
     if not reliable:
         plan.n_reason = plan.c_reason = "no_reliable_terminal_alignment_evidence"
         return
-    grouped: dict[str, list[_AlignmentEvidence]] = defaultdict(list)
-    for alignment in reliable:
-        grouped[alignment.query_id].append(alignment)
-    for query_id, members in grouped.items():
-        if len({item.query_length for item in members}) != 1:
-            raise ValueError(
-                f"{plan.candidate_id}: query {query_id!r} has inconsistent lengths"
-            )
-    minimum_support = aggregation["minimum_supporting_alignments"]
-    eligible_groups = {
-        query_id: members
-        for query_id, members in grouped.items()
-        if len(members) >= minimum_support
-    }
-    used_alignments = [
-        alignment
-        for query_id in sorted(eligible_groups)
-        for alignment in eligible_groups[query_id]
-    ]
+    used_alignments = sorted(reliable, key=lambda item: item.alignment_id)
     plan.reliable_alignment_ids = tuple(sorted(
         item.alignment_id for item in used_alignments
     ))
-    plan.reliable_query_ids = tuple(sorted(eligible_groups))
+    plan.reliable_query_ids = tuple(sorted({item.query_id for item in used_alignments}))
     plan.reliable_alignment_count = len(plan.reliable_alignment_ids)
     plan.distinct_query_count = len(plan.reliable_query_ids)
     if not used_alignments:
@@ -2140,53 +2303,36 @@ def _aggregate_terminal_evidence(
         item.query_start for item in used_alignments
     )
     plan.maximum_query_end = max(item.query_end for item in used_alignments)
-    n_estimates: list[_TerminalEstimate] = []
-    c_estimates: list[_TerminalEstimate] = []
-    for query_id in sorted(eligible_groups):
-        members = eligible_groups[query_id]
-        query_length = members[0].query_length
-        query_start = min(item.query_start for item in members)
-        query_end = max(item.query_end for item in members)
-        n_source = _responsible_alignment(members, "N", query_start)
-        c_source = _responsible_alignment(members, "C", query_end)
-        n_estimates.append(_TerminalEstimate(
-            query_start, query_id, n_source.alignment_id, query_start,
-            query_length, len(members),
-        ))
-        c_estimates.append(_TerminalEstimate(
-            query_length - query_end, query_id, c_source.alignment_id,
-            query_end, query_length, len(members),
-        ))
-    plan.n_estimate = _select_most_complete_terminal_estimate(
-        n_estimates, TERMINAL_REQUEST_POLICY
+    weights = expansion["terminal_estimation"]["representative_weights"]
+    representative = _representative_terminal_alignment(used_alignments, weights)
+    plan.representative_alignment_id = representative.alignment_id
+    plan.representative_query_id = representative.query_id
+    plan.representative_identity = representative.identity
+    plan.representative_query_coverage = representative.query_coverage
+    plan.representative_composite_score = _representative_composite_score(
+        representative, weights
     )
-    plan.c_estimate = _select_most_complete_terminal_estimate(
-        c_estimates, TERMINAL_REQUEST_POLICY
+    (
+        plan.representative_genomic_start,
+        plan.representative_genomic_end,
+    ) = _representative_genomic_span(representative, plan)
+    plan.query_length_aa = representative.query_length
+    plan.query_start = representative.query_start
+    plan.query_end = representative.query_end
+    missing_n = representative.query_start
+    missing_c = representative.query_length - representative.query_end
+    plan.n_estimate = _TerminalEstimate(
+        missing_n, representative.query_id, representative.alignment_id,
+        representative.query_start, representative.query_length, 1,
     )
-    if plan.n_estimate is None or plan.c_estimate is None:
-        plan.n_reason = plan.c_reason = "no_usable_reliable_query_groups"
-        return
+    plan.c_estimate = _TerminalEstimate(
+        missing_c, representative.query_id, representative.alignment_id,
+        representative.query_end, representative.query_length, 1,
+    )
     if not expansion["enabled"]:
         return
-
-    def request(estimate: _TerminalEstimate, allowance_key: str) -> int:
-        """Convert one missing-residue estimate into a capped bp request."""
-        # Apparently complete termini receive only base uncertainty; explicit
-        # intron allowance applies when query residues are demonstrably missing.
-        value = expansion["base_boundary_uncertainty_bp"]
-        if estimate.missing_aa:
-            value += (
-                estimate.missing_aa * 3
-                + expansion[allowance_key]
-            )
-        return min(value, expansion["maximum_expansion_bp"])
-
-    plan.requested_n = request(
-        plan.n_estimate, "n_terminal_intron_allowance_bp"
-    )
-    plan.requested_c = request(
-        plan.c_estimate, "c_terminal_intron_allowance_bp"
-    )
+    _set_terminal_projection(plan, "N", missing_n, expansion)
+    _set_terminal_projection(plan, "C", missing_c, expansion)
 
 
 def _terminal_for_side(plan: _CandidatePlan, side: str) -> str:
@@ -2203,15 +2349,22 @@ def _terminal_for_side(plan: _CandidatePlan, side: str) -> str:
 
 
 def _terminal_value(plan: _CandidatePlan, terminal: str, value: str) -> int:
-    """Return a requested or allocated value for one biological terminus."""
-    return int(getattr(plan, f"{value}_{terminal.lower()}"))
+    """Return beyond-core request or allocation for one biological terminus."""
+    fields = {
+        "requested": f"{terminal.lower()}_additional_request_bp",
+        "allocated": f"{terminal.lower()}_allocated_additional_bp",
+    }
+    try:
+        return int(getattr(plan, fields[value]))
+    except KeyError as exc:
+        raise ValueError(f"Unknown terminal expansion value: {value!r}") from exc
 
 
 def _set_terminal_allocation(
     plan: _CandidatePlan, terminal: str, amount: int, reason: str = ""
 ) -> None:
     """Record one allocated biological terminal expansion and reason."""
-    setattr(plan, f"allocated_{terminal.lower()}", amount)
+    setattr(plan, f"{terminal.lower()}_allocated_additional_bp", amount)
     setattr(plan, f"{terminal.lower()}_reason", reason)
 
 
@@ -2223,7 +2376,7 @@ def _genomic_side_value(
 
 
 def _query_length_used(plan: _CandidatePlan) -> str:
-    """Format query lengths used independently for N and C estimates."""
+    """Format the representative parent query length used at both termini."""
     estimates = [
         estimate for estimate in (plan.n_estimate, plan.c_estimate)
         if estimate is not None
@@ -2247,7 +2400,7 @@ def _log_terminal_plan(plan: _CandidatePlan) -> None:
     LOGGER.debug(
         "candidate=%s strand=%s min_qstart=%s max_qend=%s qlen=%s "
         "missing_N=%s missing_C=%s N_request=%s C_request=%s "
-        "genomic_left_request=%s genomic_right_request=%s",
+        "genomic_left_additional=%s genomic_right_additional=%s",
         plan.candidate_id,
         plan.strand,
         (
@@ -2258,8 +2411,8 @@ def _log_terminal_plan(plan: _CandidatePlan) -> None:
         _query_length_used(plan) or "NA",
         plan.n_estimate.missing_aa if plan.n_estimate else "NA",
         plan.c_estimate.missing_aa if plan.c_estimate else "NA",
-        plan.requested_n,
-        plan.requested_c,
+        plan.n_additional_request_bp,
+        plan.c_additional_request_bp,
         _genomic_side_value(plan, "left", "requested"),
         _genomic_side_value(plan, "right", "requested"),
     )
@@ -2441,7 +2594,7 @@ def _structure_hint(
         neighborhood_id=candidate.neighborhood_id,
         record_key=record["record_key"],
         sample=record["sample"],
-        locus=record["locus"],
+        locus=candidate.inferred_sublocus,
         scaffold=candidate.scaffold,
         feature_type=feature_type,
         start=start,
@@ -2495,7 +2648,6 @@ def generate_candidate_structure_hints(
             candidate,
             selected_candidate_neighborhood[candidate["candidate_id"]],
             sequence_length,
-            config["hints"]["score"],
         )
         for candidate in selected_candidates
     ]
@@ -2533,11 +2685,13 @@ def generate_candidate_structure_hints(
         intergenic["minimum_reliable_intergenic_gap_bp"],
         statistics,
     )
-    statistics["total_requested_expansion_bp"] = sum(
-        plan.requested_n + plan.requested_c for plan in plans
+    statistics["total_additional_request_beyond_core_bp"] = sum(
+        plan.n_additional_request_bp + plan.c_additional_request_bp
+        for plan in plans
     )
-    statistics["total_allocated_expansion_bp"] = sum(
-        plan.allocated_n + plan.allocated_c for plan in plans
+    statistics["total_allocated_additional_bp"] = sum(
+        plan.n_allocated_additional_bp + plan.c_allocated_additional_bp
+        for plan in plans
     )
     generated: list[ProteinHint] = []
     bins = config["hints"]["priority_bins"]
@@ -2559,12 +2713,20 @@ def generate_candidate_structure_hints(
         c_estimate = plan.c_estimate
         common_attributes = (
                 ("final_candidate_interval", "true"),
-                ("requested_n_expansion_bp", plan.requested_n),
-                ("requested_c_expansion_bp", plan.requested_c),
-                ("allocated_n_expansion_bp", plan.allocated_n),
-                ("allocated_c_expansion_bp", plan.allocated_c),
-                ("missing_n_terminal_aa", n_estimate.missing_aa if n_estimate else 0),
-                ("missing_c_terminal_aa", c_estimate.missing_aa if c_estimate else 0),
+                ("n_projection_capped_bp", plan.n_projection_capped_bp),
+                ("c_projection_capped_bp", plan.c_projection_capped_bp),
+                (
+                    "n_additional_request_beyond_core_bp",
+                    plan.n_additional_request_bp,
+                ),
+                (
+                    "c_additional_request_beyond_core_bp",
+                    plan.c_additional_request_bp,
+                ),
+                ("n_allocated_additional_bp", plan.n_allocated_additional_bp),
+                ("c_allocated_additional_bp", plan.c_allocated_additional_bp),
+                ("missing_n_aa", n_estimate.missing_aa if n_estimate else 0),
+                ("missing_c_aa", c_estimate.missing_aa if c_estimate else 0),
                 ("candidate_score", format(plan.score, ".12g")),
                 ("n_supporting_query", n_estimate.query_id if n_estimate else ""),
                 ("c_supporting_query", c_estimate.query_id if c_estimate else ""),
@@ -2676,7 +2838,9 @@ def generate_candidate_structure_hints(
         ) = _gap_facing_diagnostics(plan)
         length_used = _query_length_used(plan)
         diagnostics.append({
-            "sample": record["sample"], "locus": record["locus"],
+            "sample": record["sample"], "locus": plan.inferred_sublocus,
+            "original_sublocus": plan.original_sublocus,
+            "inferred_sublocus": plan.inferred_sublocus,
             "contig": plan.scaffold, "record_key": record["record_key"],
             "candidate_id": plan.candidate_id, "strand": plan.strand,
             "core_start_0based": plan.start,
@@ -2706,12 +2870,72 @@ def generate_candidate_structure_hints(
             "n_terminal_alignment_id": plan.n_estimate.alignment_id if plan.n_estimate else "",
             "c_terminal_query_id": plan.c_estimate.query_id if plan.c_estimate else "",
             "c_terminal_alignment_id": plan.c_estimate.alignment_id if plan.c_estimate else "",
-            "missing_n_terminal_aa": plan.n_estimate.missing_aa if plan.n_estimate else "",
-            "missing_c_terminal_aa": plan.c_estimate.missing_aa if plan.c_estimate else "",
-            "requested_n_terminal_expansion_bp": plan.requested_n,
-            "requested_c_terminal_expansion_bp": plan.requested_c,
-            "allocated_n_terminal_expansion_bp": plan.allocated_n,
-            "allocated_c_terminal_expansion_bp": plan.allocated_c,
+            "representative_query_id": plan.representative_query_id,
+            "representative_alignment_id": plan.representative_alignment_id,
+            "representative_identity": plan.representative_identity,
+            "representative_query_coverage": plan.representative_query_coverage,
+            "representative_composite_score": (
+                plan.representative_composite_score
+            ),
+            "representative_genomic_start_0based": (
+                plan.representative_genomic_start
+            ),
+            "representative_genomic_end_0based_exclusive": (
+                plan.representative_genomic_end
+            ),
+            "query_length_aa": plan.query_length_aa,
+            "query_start_0based": (
+                plan.query_start if plan.query_length_aa else ""
+            ),
+            "query_end_0based_exclusive": (
+                plan.query_end if plan.query_length_aa else ""
+            ),
+            "missing_n_aa": (
+                plan.n_estimate.missing_aa if plan.n_estimate else ""
+            ),
+            "missing_c_aa": (
+                plan.c_estimate.missing_aa if plan.c_estimate else ""
+            ),
+            "missing_n_fraction": plan.missing_n_fraction,
+            "missing_c_fraction": plan.missing_c_fraction,
+            "n_missing_coding_bp": plan.n_missing_coding_bp,
+            "c_missing_coding_bp": plan.c_missing_coding_bp,
+            "n_dynamic_intron_allowance_bp": plan.n_dynamic_intron_allowance_bp,
+            "c_dynamic_intron_allowance_bp": plan.c_dynamic_intron_allowance_bp,
+            "n_projection_uncapped_bp": plan.n_projection_uncapped_bp,
+            "c_projection_uncapped_bp": plan.c_projection_uncapped_bp,
+            "n_projection_capped_bp": plan.n_projection_capped_bp,
+            "c_projection_capped_bp": plan.c_projection_capped_bp,
+            "n_representative_anchor_0based": plan.n_representative_anchor,
+            "c_representative_anchor_0based": plan.c_representative_anchor,
+            "n_predicted_boundary_0based": plan.n_predicted_boundary,
+            "c_predicted_boundary_0based": plan.c_predicted_boundary,
+            "n_core_boundary_0based": _terminal_core_boundary(plan, "N"),
+            "c_core_boundary_0based": _terminal_core_boundary(plan, "C"),
+            "n_additional_request_beyond_core_bp": (
+                plan.n_additional_request_bp
+            ),
+            "c_additional_request_beyond_core_bp": (
+                plan.c_additional_request_bp
+            ),
+            "n_allocated_additional_bp": plan.n_allocated_additional_bp,
+            "c_allocated_additional_bp": plan.c_allocated_additional_bp,
+            "n_final_boundary_0based": (
+                expanded_start if _terminal_direction(plan.strand, "N") < 0
+                else expanded_end
+            ),
+            "c_final_boundary_0based": (
+                expanded_start if _terminal_direction(plan.strand, "C") < 0
+                else expanded_end
+            ),
+            "n_projection_capped": str(
+                plan.n_projection_uncapped_bp > plan.n_projection_capped_bp
+            ).lower(),
+            "c_projection_capped": str(
+                plan.c_projection_uncapped_bp > plan.c_projection_capped_bp
+            ).lower(),
+            "n_contig_edge_clipped": str(plan.n_reason == "contig_edge").lower(),
+            "c_contig_edge_clipped": str(plan.c_reason == "contig_edge").lower(),
             "left_neighbor_candidate_id": plan.left_neighbor,
             "right_neighbor_candidate_id": plan.right_neighbor,
             "left_original_gap_bp": plan.left_original_gap,
@@ -2724,31 +2948,6 @@ def generate_candidate_structure_hints(
             "c_terminal_clipping_reason": plan.c_reason,
             "alignment_ids_used": ";".join(plan.reliable_alignment_ids),
             "query_ids_used": ";".join(plan.reliable_query_ids),
-            # Stage 01 stores a zero-based start converted from miniprot's
-            # one-based Target coordinate. The unsuffixed audit column restores
-            # the native query index, so a complete N terminus is reported as 1.
-            "minimum_reliable_query_start": (
-                plan.minimum_query_start + 1
-                if plan.minimum_query_start is not None else ""
-            ),
-            "maximum_reliable_query_end": (
-                plan.maximum_query_end
-                if plan.maximum_query_end is not None else ""
-            ),
-            "missing_N_aa": (
-                plan.n_estimate.missing_aa if plan.n_estimate else ""
-            ),
-            "missing_C_aa": (
-                plan.c_estimate.missing_aa if plan.c_estimate else ""
-            ),
-            "requested_N_expansion_bp": plan.requested_n,
-            "requested_C_expansion_bp": plan.requested_c,
-            "genomic_left_request_bp": _genomic_side_value(
-                plan, "left", "requested"
-            ),
-            "genomic_right_request_bp": _genomic_side_value(
-                plan, "right", "requested"
-            ),
             "left_neighbor_id": plan.left_neighbor,
             "right_neighbor_id": plan.right_neighbor,
             "gap_facing_side": gap_facing_side,
@@ -2777,7 +2976,8 @@ def process_record(
         candidate_members: Candidate-to-alignment relationships.
         selected_candidate_neighborhood: Selected candidate-to-neighborhood map.
         alignments: Assigned stage-01 parent evidence by ID. All members remain
-            available to terminal aggregation; top-N controls structural hints.
+            available as support provenance; one ranked parent controls both
+            terminal requests, while top-N controls structural hints.
         config: Resolved stage configuration.
 
     Returns:
@@ -2952,7 +3152,9 @@ def process_record(
                     neighborhood_id=neighborhood_id,
                     record_key=record_key,
                     sample=record["sample"],
-                    locus=record["locus"],
+                    locus=candidates[candidate_id].get(
+                        "inferred_sublocus", record["locus"]
+                    ),
                     scaffold=alignment.scaffold,
                     feature_type=CDSPART_FEATURE_TYPE,
                     start=start,
@@ -3542,13 +3744,15 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
         row for result in results for row in result.diagnostics
     ]
     atomic_write_tsv(global_diagnostics, DIAGNOSTIC_COLUMNS, diagnostic_rows)
+    expansion_audit = pipeline_paths.summaries / "adaptive_expansion_audit.tsv"
+    atomic_write_tsv(expansion_audit, DIAGNOSTIC_COLUMNS, diagnostic_rows)
     global_rankings = pipeline_paths.summaries / "alignment_hint_ranking.tsv"
     ranking_rows = [
         row for result in results for row in result.alignment_rankings
     ]
     atomic_write_tsv(global_rankings, ALIGNMENT_RANKING_COLUMNS, ranking_rows)
     output_entries: list[dict[str, Any]] = []
-    for output_path in (global_diagnostics, global_rankings):
+    for output_path in (global_diagnostics, expansion_audit, global_rankings):
         output_entries.append({
             "path": relative_path(output_path, root),
             "sha256": (

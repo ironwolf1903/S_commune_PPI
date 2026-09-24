@@ -1,154 +1,160 @@
-"""Command-line entry point for the homeodomain pipeline."""
+"""Command-line orchestration for the HPC homeodomain annotation pipeline."""
 
 from __future__ import annotations
 
 import argparse
 import logging
+import re
 import sys
 from collections import Counter, defaultdict
+from dataclasses import replace
 from pathlib import Path
 from typing import Iterable
-
-from .hd_types import infer_hd_type
 
 LOGGER = logging.getLogger(__name__)
 
 
 SUMMARY_COLUMNS = [
+    # Identity
     "input_name",
-    "source",
     "protein_id",
-    "query_protein_id",
-    "protein_header",
+    "original_header",
+    "sublocus",
+    "raw_header_hd_type",
+    "normalized_hd_type",
+    "analysis_group",
     "protein_length",
+    "original_length",
+    # HMM / selected biological candidate
     "has_homeodomain",
-    "number_of_detected_hd_hits",
-    "domain_id",
-    "target_hmm_id",
-    "hmm_name",
-    "hmm_accession",
-    "hmm_source",
-    "domain_color",
-    "full_sequence_evalue",
-    "full_sequence_bitscore",
-    "full_sequence_bias",
-    "domain_cevalue",
-    "domain_ievalue",
-    "domain_bitscore",
-    "bitscore",
-    "bias",
-    "ali_from",
-    "ali_to",
-    "env_from",
-    "env_to",
-    "ali_length",
-    "env_length",
-    "env_minus_ali",
+    "number_of_raw_hmm_hits",
+    "number_of_hd_candidates",
+    "selected_hmm",
+    "selected_hmm_source",
     "selected_hd_start",
     "selected_hd_end",
-    "selected_coordinate_source",
+    "selected_hd_length",
+    "selected_alignment_length",
+    "selected_hmm_model_length",
+    "selected_hmm_alignment_start",
+    "selected_hmm_alignment_end",
+    "selected_hmm_coverage",
+    "selected_domain_ievalue",
+    "selected_domain_bitscore",
+    "supporting_hmms",
+    "number_of_supporting_hmms",
+    "selected_env_from",
+    "selected_env_to",
+    "selected_env_length",
+    "selected_env_minus_ali",
+    "hmm_header_type_disagreement",
+    # Topology / lengths
     "n_terminal_length_before_hd",
-    "homeodomain_length",
     "c_terminal_length_after_hd",
-    "hd_type",
+    # MobiDB-lite consensus and useful retained component annotations
     "mobidb_status",
     "disorder_regions",
     "disorder_regions_json",
+    "disorder_fraction",
+    "first_post_hd_disorder_start",
+    "first_post_hd_disorder_end",
     "low_complexity_regions",
     "low_complexity_regions_json",
     "positive_polyelectrolyte_regions_json",
     "extended_regions_json",
-    "disorder_fraction",
     "structured_fraction",
     "low_complexity_fraction",
     "positive_polyelectrolyte_fraction",
     "extended_fraction",
     "num_disorder_regions",
     "longest_disorder_region",
-    "terminal_idr_tolerance",
-    "total_disorder_residues",
-    "n_terminal_idr_residues",
-    "hd_overlapping_idr_residues",
-    "internal_linker_idr_residues",
-    "c_terminal_idr_residues",
-    "n_terminal_idr_fraction",
-    "hd_overlapping_idr_fraction",
-    "internal_linker_idr_fraction",
-    "c_terminal_idr_fraction",
     "n_terminal_disorder_fraction",
     "hd_region_disorder_fraction",
     "c_terminal_disorder_fraction",
-    "disorder_class_summary",
+    # AF3 clipping
+    "clip_position",
+    "clipped_length",
+    "removed_length",
+    "retained_fraction",
+    "clipping_reason",
+    # DeepLoc sequence-level predictions (no residue-level attention)
     "deeploc_status",
-    "predicted_localizations",
-    "predicted_sorting_signals",
+    "deeploc_localizations",
+    "deeploc_signals",
+    "deeploc_is_nuclear",
+    "deeploc_has_nls_signal",
     "deeploc_nucleus_probability",
-    "nucleus_probability",
-    "is_nuclear",
-    "has_putative_localization_signal",
-    "has_predicted_nls",
-    "has_deeploc_attention",
-    "deeploc_attention_regions",
-    "deeploc_attention_regions_json",
-    "deeploc_attention_threshold",
-    "deeploc_attention_threshold_direction",
-    "deeploc_attention_score_column",
-    "nls_regions",
-    "nls_regions_json",
-    "has_classical_nls",
-    "has_bipartite_nls",
-    "has_monopartite_nls",
-    "classical_nls_count_raw",
-    "classical_nls_count_merged",
-    "bipartite_nls_count_merged",
-    "monopartite_nls_count_merged",
-    "classical_nls_regions_json",
-    "bipartite_nls_regions_json",
-    "monopartite_nls_regions_json",
-    "best_classical_nls_score",
+    # cNLS Mapper, kept independent from DeepLoc
+    "cnls_monopartite_present",
+    "cnls_monopartite_best_score",
+    "cnls_monopartite_regions",
+    "cnls_monopartite_hit_count",
+    "cnls_bipartite_present",
+    "cnls_bipartite_best_score",
+    "cnls_bipartite_regions",
+    "cnls_bipartite_hit_count",
+    "cnls_category",
 ]
 
 
-DOMAIN_HIT_COLUMNS = [
+RAW_HIT_COLUMNS = [
     "input_name",
-    "source",
     "protein_id",
-    "query_protein_id",
-    "protein_header",
-    "protein_length",
-    "domain_id",
-    "target_hmm_id",
+    "original_header",
+    "analysis_group",
+    "configured_hmm_id",
+    "hmm_source",
     "hmm_name",
     "hmm_accession",
-    "hmm_source",
-    "domain_color",
+    "hmm_model_length",
+    "hmm_from",
+    "hmm_to",
+    "hmm_alignment_length",
+    "hmm_coverage",
+    "ali_from",
+    "ali_to",
+    "sequence_alignment_length",
+    "env_from",
+    "env_to",
+    "env_length",
+    "env_minus_ali",
     "full_sequence_evalue",
     "full_sequence_bitscore",
     "full_sequence_bias",
-    "domain_ievalue",
     "domain_cevalue",
+    "domain_ievalue",
     "domain_bitscore",
-    "bitscore",
     "bias",
-    "ali_from",
-    "ali_to",
-    "env_from",
-    "env_to",
-    "ali_length",
-    "env_length",
-    "env_minus_ali",
-    "selected_hd_start",
-    "selected_hd_end",
-    "selected_coordinate_source",
-    "n_terminal_length_before_hd",
-    "homeodomain_length",
-    "c_terminal_length_after_hd",
-    "hmmer_target_length",
+    "target_sequence_length",
     "domain_number",
     "domain_count",
     "accuracy",
     "target_description",
-    "hd_type",
+]
+
+
+CANDIDATE_COLUMNS = [
+    "input_name",
+    "protein_id",
+    "original_header",
+    "analysis_group",
+    "candidate_number",
+    "is_selected_candidate",
+    "representative_hmm",
+    "representative_hmm_source",
+    "selected_hd_start",
+    "selected_hd_end",
+    "selected_hd_length",
+    "selected_hmm_coverage",
+    "selected_domain_ievalue",
+    "selected_domain_bitscore",
+    "raw_hit_count",
+    "number_of_supporting_hmms",
+    "supporting_hmms",
+    "support_intersection_start",
+    "support_intersection_end",
+    "support_union_start",
+    "support_union_end",
 ]
 
 
@@ -168,153 +174,160 @@ def main(argv: list[str] | None = None) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="python -m hd_pipeline",
-        description="Detect fungal homeodomains and optional DeepLoc nuclear localization predictions.",
+        prog="python -m scripts.hd_annotation",
+        description="Annotate fungal HD proteins and build HD-anchored AlphaFold 3 constructs.",
     )
     parser.add_argument("--version", action="store_true", help="Print package version and exit.")
     subparsers = parser.add_subparsers(dest="command")
-
-    run_parser = subparsers.add_parser("run", help="Run the configured pipeline.")
-    run_parser.add_argument("--config", required=True, help="Path to a YAML pipeline config.")
+    run_parser = subparsers.add_parser("run", help="Run the configured annotation pipeline.")
+    run_parser.add_argument("--config", required=True, help="Path to the YAML pipeline config.")
     run_parser.add_argument(
         "--log-level",
         default="INFO",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
-        help="Console logging level.",
     )
+    plotting = run_parser.add_mutually_exclusive_group()
+    plotting.add_argument("--plots", action="store_true", help="Enable plots, overriding YAML.")
+    plotting.add_argument("--no-plots", action="store_true", help="Disable plots, overriding YAML.")
     run_parser.set_defaults(handler=run_command)
     return parser
 
 
 def run_command(args: argparse.Namespace) -> int:
     _configure_logging(args.log_level)
+    plot_override = True if args.plots else False if args.no_plots else None
     try:
-        return _run_pipeline(Path(args.config))
+        return _run_pipeline(Path(args.config), plot_override=plot_override)
     except ImportError as exc:
         LOGGER.error("Missing Python dependency: %s", exc)
-        LOGGER.error("Install dependencies listed in requirements-hd-pipeline.txt.")
         return 2
-    except Exception as exc:  # noqa: BLE001 - CLI should report cleanly
+    except Exception as exc:  # noqa: BLE001 - CLI reports a concise HPC-friendly failure
         LOGGER.error("%s", exc)
         LOGGER.debug("Full traceback:", exc_info=True)
         return 1
 
 
-def _run_pipeline(config_path: Path) -> int:
+def _run_pipeline(config_path: Path, plot_override: bool | None = None) -> int:
     import pandas as pd
 
-    from .cnls_mapper import (
-        disabled_columns as disabled_cnls_columns,
-        no_hit_columns as no_hit_cnls_columns,
-        run_cnls_mapper,
-    )
+    from .clipping import choose_af3_construct
+    from .cnls_mapper import disabled_columns as disabled_cnls_columns
+    from .cnls_mapper import no_hit_columns as no_hit_cnls_columns
+    from .cnls_mapper import run_cnls_mapper
     from .config import load_config
-    from .deeploc import (
-        disabled_columns as disabled_deeploc_columns,
-        missing_prediction_columns as missing_deeploc_prediction_columns,
-        merge_attention_regions,
-        parse_attention_csv_dir,
-        parse_deeploc_table,
-        run_deeploc,
-    )
+    from .deeploc import disabled_columns as disabled_deeploc_columns
+    from .deeploc import missing_prediction_columns as missing_deeploc_columns
+    from .deeploc import parse_deeploc_table, run_deeploc
     from .fasta import (
         read_all_fastas,
         records_by_key,
+        write_clipped_records_from_rows,
         write_combined_fasta,
-        write_nterm_plus_homeodomain,
+        write_fasta,
         write_records_from_rows,
     )
-    from .hmmer import parse_domtblout, run_hmmsearch, select_best_hit
-    from .mobidb_lite import (
-        disabled_columns as disabled_mobidb_columns,
-        missing_prediction_columns as missing_mobidb_prediction_columns,
-        parse_mobidb_lite_output,
-        run_mobidb_lite,
-    )
+    from .hd_types import parse_standard_header
+    from .hmmer import cluster_hd_candidates, parse_domtblout, run_hmmsearch, select_best_candidate
+    from .mobidb_lite import disabled_columns as disabled_mobidb_columns
+    from .mobidb_lite import missing_prediction_columns as missing_mobidb_columns
+    from .mobidb_lite import parse_mobidb_lite_output, run_mobidb_lite
     from .plotting import create_plots
     from .qc import build_qc_warnings
+    from .summaries import (
+        build_clipping_summary,
+        build_group_statistics,
+        build_nls_group_counts,
+        build_nterminal_summary,
+        build_short_nterminal_candidates,
+    )
 
     config = load_config(config_path)
+    if plot_override is not None:
+        config = replace(config, plots=replace(config.plots, enabled=plot_override))
+    _validate_input_files(config)
+
     outdir = config.output.outdir
     summary_dir = outdir / "summary"
     fasta_dir = outdir / "fasta"
-    plots_dir = outdir / "plots"
-    hmmer_dir = outdir / "intermediate" / "hmmer"
-    deeploc_dir = outdir / "intermediate" / "deeploc"
-    mobidb_dir = outdir / "intermediate" / "mobidb_lite"
-    for directory in (summary_dir, fasta_dir, plots_dir, hmmer_dir, deeploc_dir, mobidb_dir):
+    intermediate_dir = outdir / "intermediate"
+    hmmer_dir = intermediate_dir / "hmmer"
+    mobidb_dir = intermediate_dir / "mobidb_lite"
+    deeploc_dir = intermediate_dir / "deeploc"
+    cnls_dir = intermediate_dir / "cnls_mapper"
+    for directory in (summary_dir, fasta_dir, hmmer_dir, mobidb_dir, deeploc_dir, cnls_dir):
         directory.mkdir(parents=True, exist_ok=True)
+
+    _log_hmm_configuration(config)
+    resolved_hmms_df = pd.DataFrame(_resolved_hmm_configuration_rows(config))
+    _write_tsv(resolved_hmms_df, summary_dir / "resolved_hmm_configuration.tsv")
 
     LOGGER.info("Reading FASTA inputs")
     protein_records = read_all_fastas(config.inputs)
     record_lookup = records_by_key(protein_records)
+    header_by_key = {
+        (record.input_name, record.protein_id): parse_standard_header(record.header)
+        for record in protein_records
+    }
     LOGGER.info("Loaded %s proteins across %s inputs", len(protein_records), len(config.inputs))
 
-    LOGGER.info("Running and parsing HMMER searches")
-    all_hits = []
-    for input_config in config.inputs:
-        for domain in config.domains:
-            domtblout = run_hmmsearch(
-                fasta=input_config.fasta,
-                domain=domain,
-                hmmer=config.hmmer,
-                output_dir=hmmer_dir,
-                input_name=input_config.name,
-            )
-            all_hits.extend(parse_domtblout(domtblout, input_config.name, domain, config.hmmer))
-
+    all_hits = _run_routed_hmmer(config, protein_records, header_by_key, hmmer_dir, write_fasta)
     hits_by_key: dict[tuple[str, str], list[object]] = defaultdict(list)
     for hit in all_hits:
         hits_by_key[(hit.input_name, hit.protein_id)].append(hit)
 
-    LOGGER.info("Running DeepLoc: %s", "enabled" if config.deeploc.enabled else "disabled")
-    deeploc_predictions_by_id: dict[str, object] = {}
-    combined_deeploc_fasta: Path | None = None
-    all_protein_ids = [record.protein_id for record in protein_records]
-    if config.deeploc.enabled:
-        combined_deeploc_fasta = deeploc_dir / "combined_deeploc_input.fasta"
-        write_combined_fasta(protein_records, combined_deeploc_fasta)
-        deeploc_table = run_deeploc(combined_deeploc_fasta, config.deeploc, deeploc_dir)
-        deeploc_predictions_by_id = parse_deeploc_table(
-            deeploc_table,
-            protein_ids=all_protein_ids,
-            nucleus_probability_threshold=config.deeploc.nucleus_probability_threshold,
+    candidates_by_key: dict[tuple[str, str], list[object]] = {}
+    selected_by_key: dict[tuple[str, str], object] = {}
+    for key, hits in hits_by_key.items():
+        candidates = cluster_hd_candidates(
+            hits,
+            overlap_fraction=config.hd_candidates.overlap_fraction,
         )
-        attention_regions = parse_attention_csv_dir(
-            config.deeploc.attention_csv_dir,
-            protein_ids=all_protein_ids,
-            deeploc=config.deeploc,
-            deeploc_output_dir=deeploc_dir,
-            prediction_table=deeploc_table,
-        )
-        deeploc_predictions_by_id = merge_attention_regions(
-            deeploc_predictions_by_id,
-            attention_regions,
-            config.deeploc,
-        )
+        candidates_by_key[key] = candidates
+        selected = select_best_candidate(candidates)
+        if selected is not None:
+            selected_by_key[key] = selected
 
-    LOGGER.info("Running MobiDB-lite: %s", "enabled" if config.mobidb_lite.enabled else "disabled")
-    mobidb_predictions_by_id: dict[str, object] = {}
+    profile_by_id = {profile.id: profile for profile in config.hmms}
+    raw_hit_rows = _raw_hit_rows(all_hits, record_lookup, header_by_key)
+    candidate_rows = _candidate_rows(candidates_by_key, selected_by_key, record_lookup, header_by_key)
+
+    combined_fasta = intermediate_dir / "combined_proteins.fasta"
+    write_combined_fasta(protein_records, combined_fasta)
+
+    LOGGER.info("MobiDB-lite stage: %s", "enabled" if config.mobidb_lite.enabled else "disabled")
+    mobidb_predictions: dict[str, object] = {}
     if config.mobidb_lite.enabled:
-        mobidb_fasta = combined_deeploc_fasta or (mobidb_dir / "combined_mobidb_input.fasta")
-        if not mobidb_fasta.exists():
-            write_combined_fasta(protein_records, mobidb_fasta)
         protein_lengths = {record.protein_id: record.length for record in protein_records}
-        mobidb_output = run_mobidb_lite(mobidb_fasta, config.mobidb_lite, mobidb_dir)
-        mobidb_predictions_by_id = parse_mobidb_lite_output(mobidb_output, protein_lengths)
+        mobidb_output = run_mobidb_lite(combined_fasta, config.mobidb_lite, mobidb_dir)
+        mobidb_predictions = parse_mobidb_lite_output(mobidb_output, protein_lengths)
 
-    rows = []
+    LOGGER.info("DeepLoc stage: %s", "enabled" if config.deeploc.enabled else "disabled")
+    deeploc_predictions: dict[str, object] = {}
+    if config.deeploc.enabled:
+        deeploc_table = run_deeploc(combined_fasta, config.deeploc, deeploc_dir)
+        deeploc_predictions = parse_deeploc_table(
+            deeploc_table,
+            protein_ids=[record.protein_id for record in protein_records],
+        )
+
+    rows: list[dict[str, object]] = []
     for record in protein_records:
         key = (record.input_name, record.protein_id)
-        protein_hits = hits_by_key.get(key, [])
-        best_hit = select_best_hit(protein_hits, config.hmmer.filter_mode)
-        row = _base_row(record, len(protein_hits))
-        if best_hit is not None:
-            row.update(_hit_columns(best_hit, record.length))
-        row["hd_type"] = infer_hd_type(row, config.plots.hd_type_patterns)
+        annotation = header_by_key[key]
+        row = _base_row(record, annotation, len(hits_by_key.get(key, [])), len(candidates_by_key.get(key, [])))
+        selected = selected_by_key.get(key)
+        if selected is not None:
+            row.update(
+                _selected_candidate_columns(
+                    selected,
+                    record.length,
+                    profile_by_id,
+                    annotation.normalized_hd_type,
+                )
+            )
 
+        mobidb_prediction = mobidb_predictions.get(record.protein_id)
         if config.mobidb_lite.enabled:
-            mobidb_prediction = mobidb_predictions_by_id.get(record.protein_id)
             row.update(
                 mobidb_prediction.to_columns(
                     record.length,
@@ -323,253 +336,370 @@ def _run_pipeline(config_path: Path) -> int:
                     config.mobidb_lite.terminal_idr_tolerance,
                 )
                 if mobidb_prediction is not None
-                else missing_mobidb_prediction_columns()
+                else missing_mobidb_columns()
             )
         else:
             row.update(disabled_mobidb_columns())
 
+        disorder_regions = mobidb_prediction.disorder_regions if mobidb_prediction is not None else ()
+        decision = choose_af3_construct(
+            record.length,
+            _optional_int(row.get("selected_hd_start")),
+            _optional_int(row.get("selected_hd_end")),
+            disorder_regions,
+        )
+        row.update(decision.to_columns())
+
         if config.deeploc.enabled:
-            prediction = deeploc_predictions_by_id.get(record.protein_id)
-            row.update(prediction.to_columns() if prediction is not None else missing_deeploc_prediction_columns())
+            prediction = deeploc_predictions.get(record.protein_id)
+            row.update(prediction.to_columns() if prediction is not None else missing_deeploc_columns())
         else:
             row.update(disabled_deeploc_columns())
         rows.append(row)
 
     if config.cnls_mapper.enabled:
-        LOGGER.info("Running cNLS Mapper web-client")
-        cnls_columns_by_key = run_cnls_mapper(
-            protein_records,
-            config.cnls_mapper,
-            outdir / "raw" / "cnls_mapper_html",
-            summary_dir,
-        )
-        default_cnls_columns = no_hit_cnls_columns
+        LOGGER.info("cNLS Mapper stage enabled (cached/precomputed results are preferred)")
+        try:
+            cnls_by_key = run_cnls_mapper(
+                protein_records,
+                config.cnls_mapper,
+                cnls_dir / "html",
+                cnls_dir,
+            )
+            cnls_default = no_hit_cnls_columns
+        except Exception as exc:  # noqa: BLE001 - optional network stage must not corrupt core outputs
+            failure_log = cnls_dir / "cnls_mapper_stage_failure.log"
+            failure_log.write_text(f"{type(exc).__name__}: {exc}\n", encoding="utf-8")
+            LOGGER.error("cNLS Mapper stage failed; core annotations will still be written: %s", exc)
+            cnls_by_key = {}
+            cnls_default = disabled_cnls_columns
     else:
-        cnls_columns_by_key = {}
-        default_cnls_columns = disabled_cnls_columns
-
+        cnls_by_key = {}
+        cnls_default = disabled_cnls_columns
     for row in rows:
         key = (str(row["input_name"]), str(row["protein_id"]))
-        row.update(cnls_columns_by_key.get(key, default_cnls_columns()))
-
-    domain_hit_rows = [
-        _domain_hit_row(hit, record_lookup.get((hit.input_name, hit.protein_id)), config.plots.hd_type_patterns)
-        for hit in all_hits
-    ]
-    domain_hits_df = pd.DataFrame(domain_hit_rows)
-    for column in DOMAIN_HIT_COLUMNS:
-        if column not in domain_hits_df.columns:
-            domain_hits_df[column] = None
-    domain_hits_df = domain_hits_df[DOMAIN_HIT_COLUMNS]
+        row.update(cnls_by_key.get(key, cnls_default()))
 
     summary_df = pd.DataFrame(rows)
-    for column in SUMMARY_COLUMNS:
-        if column not in summary_df.columns:
-            summary_df[column] = None
-    summary_df = summary_df[SUMMARY_COLUMNS]
+    summary_df = _ordered_frame(pd, summary_df, SUMMARY_COLUMNS)
+    raw_hits_df = _ordered_frame(pd, pd.DataFrame(raw_hit_rows), RAW_HIT_COLUMNS)
+    candidates_df = _ordered_frame(pd, pd.DataFrame(candidate_rows), CANDIDATE_COLUMNS)
 
-    LOGGER.info("Writing summary tables")
-    summary_tsv = summary_dir / "homeodomain_predictions.tsv"
-    summary_csv = summary_dir / "homeodomain_predictions.csv"
-    summary_df.to_csv(summary_tsv, sep="\t", index=False)
-    summary_df.to_csv(summary_csv, index=False)
-    domain_hits_df.to_csv(summary_dir / "hmmer_domain_hits.tsv", sep="\t", index=False)
-    domain_hits_df.to_csv(summary_dir / "hmmer_domain_hits.csv", index=False)
+    LOGGER.info("Writing annotation and QC tables")
+    _write_tsv(summary_df, summary_dir / "protein_annotations.tsv")
+    _write_tsv(raw_hits_df, summary_dir / "hmmer_raw_hits.tsv")
+    _write_tsv(candidates_df, summary_dir / "hd_candidates.tsv")
+    # Stable aliases for existing downstream consumers.
+    _write_tsv(summary_df, summary_dir / "homeodomain_predictions.tsv")
+    _write_tsv(raw_hits_df, summary_dir / "hmmer_domain_hits.tsv")
 
+    nterminal_df = build_nterminal_summary(summary_df)
+    short_nterminal_df = build_short_nterminal_candidates(summary_df)
+    group_statistics_df = build_group_statistics(summary_df)
+    nls_counts_df = build_nls_group_counts(summary_df)
+    clipping_summary_df = build_clipping_summary(summary_df)
+    _write_tsv(nterminal_df, summary_dir / "n_terminal_before_hd_summary.tsv")
+    _write_tsv(short_nterminal_df, summary_dir / "short_n_terminal_candidates.tsv")
+    _write_tsv(group_statistics_df, summary_dir / "group_statistics.tsv")
+    _write_tsv(nls_counts_df, summary_dir / "nls_group_counts.tsv")
+    _write_tsv(clipping_summary_df, summary_dir / "clipping_summary.tsv")
+
+    warnings = build_qc_warnings(summary_df.to_dict("records"), config.qc)
+    qc_df = pd.DataFrame([warning.to_dict() for warning in warnings])
+    qc_df = _ordered_frame(pd, qc_df, ["input_name", "protein_id", "category", "message", "value"])
+    _write_tsv(qc_df, summary_dir / "qc_warnings.tsv")
+    _log_qc_counts(warnings)
+
+    LOGGER.info("Writing AlphaFold 3 construct and QC FASTAs")
+    primary_df = summary_df[summary_df["has_homeodomain"].fillna(False)].copy()
     no_hd_df = summary_df[~summary_df["has_homeodomain"].fillna(False)].copy()
-    if config.deeploc.enabled:
-        no_nls_mask = ~summary_df["has_putative_localization_signal"].fillna(False)
-        no_attention_mask = ~summary_df["has_deeploc_attention"].fillna(False)
-    else:
-        no_nls_mask = pd.Series(False, index=summary_df.index)
-        no_attention_mask = pd.Series(False, index=summary_df.index)
-    no_nls_df = summary_df[no_nls_mask].copy()
-    no_attention_df = summary_df[no_attention_mask].copy()
-    no_hd_and_no_nls_df = summary_df[(~summary_df["has_homeodomain"].fillna(False)) & no_nls_mask].copy()
-    multiple_hd_df = summary_df[summary_df["number_of_detected_hd_hits"].fillna(0).astype(int) > 1].copy()
-
-    _write_tsv(no_hd_df, summary_dir / "proteins_without_hd.tsv")
-    _write_tsv(no_nls_df, summary_dir / "proteins_without_nls.tsv")
-    _write_tsv(no_attention_df, summary_dir / "proteins_without_deeploc_attention.tsv")
-    _write_tsv(no_hd_and_no_nls_df, summary_dir / "proteins_without_hd_and_nls.tsv")
-    _write_tsv(multiple_hd_df, summary_dir / "proteins_with_multiple_hd_hits.tsv")
-
-    qc_warnings = build_qc_warnings(
-        summary_df.to_dict("records"),
-        qc_config=config.qc,
-        deeploc_enabled=config.deeploc.enabled,
-    )
-    qc_df = pd.DataFrame([warning.to_dict() for warning in qc_warnings])
-    if qc_df.empty:
-        qc_df = pd.DataFrame(columns=["input_name", "protein_id", "category", "message", "value"])
-    qc_df.to_csv(summary_dir / "qc_warnings.tsv", sep="\t", index=False)
-    _log_qc_counts(qc_warnings)
-
-    LOGGER.info("Writing FASTA extracts")
-    summary_rows = summary_df.to_dict("records")
-    write_nterm_plus_homeodomain(
-        summary_rows,
+    clipping_qc_df = summary_df[
+        summary_df["clipping_reason"] == "disorder_overlaps_hd_retain_through_hd"
+    ].copy()
+    write_clipped_records_from_rows(
+        primary_df.to_dict("records"),
         record_lookup,
-        fasta_dir / "nterm_plus_homeodomain.fasta",
+        fasta_dir / "af3_structured_regions.fasta",
     )
-    write_records_from_rows(
-        no_hd_df.to_dict("records"),
+    write_records_from_rows(no_hd_df.to_dict("records"), record_lookup, fasta_dir / "proteins_without_hd.fasta")
+    write_clipped_records_from_rows(
+        clipping_qc_df.to_dict("records"),
         record_lookup,
-        fasta_dir / "proteins_without_hd.fasta",
-    )
-    write_records_from_rows(
-        no_nls_df.to_dict("records"),
-        record_lookup,
-        fasta_dir / "proteins_without_nls.fasta",
-    )
-    write_records_from_rows(
-        no_attention_df.to_dict("records"),
-        record_lookup,
-        fasta_dir / "proteins_without_deeploc_attention.fasta",
-    )
-    write_records_from_rows(
-        no_hd_and_no_nls_df.to_dict("records"),
-        record_lookup,
-        fasta_dir / "proteins_without_hd_and_nls.fasta",
+        fasta_dir / "clipping_qc.fasta",
     )
 
     if config.plots.enabled:
-        LOGGER.info("Creating plots")
-        plot_paths = create_plots(summary_df, config.plots, plots_dir, domain_hits_df=domain_hits_df)
-        LOGGER.info("Wrote %s plot files", len(plot_paths))
+        LOGGER.info("Creating optional headless plots")
+        paths = create_plots(
+            summary_df,
+            config.plots,
+            outdir / "plots",
+            domain_hits_df=raw_hits_df,
+            nls_counts_df=nls_counts_df,
+        )
+        LOGGER.info("Wrote %s plot files", len(paths))
+    else:
+        LOGGER.info("Plotting disabled; no plot directory or figures were created")
 
     LOGGER.info("Pipeline complete: %s", outdir)
     return 0
 
 
-def _base_row(record, hit_count: int) -> dict[str, object]:
+def _run_routed_hmmer(config, protein_records, header_by_key, hmmer_dir: Path, write_fasta):
+    from .hmmer import parse_domtblout, run_hmmsearch
+
+    profile_by_id = {profile.id: profile for profile in config.hmms}
+    grouped: dict[tuple[str, str], list[object]] = defaultdict(list)
+    for record in protein_records:
+        group = header_by_key[(record.input_name, record.protein_id)].analysis_group
+        if group:
+            grouped[(record.input_name, group)].append(record)
+
+    all_hits: list[object] = []
+    group_dir = hmmer_dir / "groups"
+    search_dir = hmmer_dir / "searches"
+    for (input_name, group), records in sorted(grouped.items()):
+        routed_ids = config.hmm_routing.get(group, ())
+        if not routed_ids:
+            LOGGER.warning("No HMM profiles are routed to %s; %s proteins will not be searched", group, len(records))
+            continue
+        group_fasta = group_dir / f"{_safe_filename(input_name)}__{group}.fasta"
+        write_fasta(records, group_fasta)
+        for profile_id in routed_ids:
+            profile = profile_by_id[profile_id]
+            domtblout = run_hmmsearch(
+                fasta=group_fasta,
+                domain=profile,
+                hmmer=config.hmmer,
+                output_dir=search_dir,
+                input_name=input_name,
+                output_label=f"{input_name}__{group}",
+            )
+            all_hits.extend(parse_domtblout(domtblout, input_name, profile))
+    return all_hits
+
+
+def _base_row(record, annotation, raw_hit_count: int, candidate_count: int) -> dict[str, object]:
     return {
         "input_name": record.input_name,
-        "source": record.input_name,
         "protein_id": record.protein_id,
-        "query_protein_id": record.protein_id,
-        "protein_header": record.header,
+        "original_header": record.header,
+        "sublocus": annotation.sublocus,
+        "raw_header_hd_type": annotation.raw_header_hd_type,
+        "normalized_hd_type": annotation.normalized_hd_type,
+        "analysis_group": annotation.analysis_group,
         "protein_length": record.length,
-        "has_homeodomain": hit_count > 0,
-        "number_of_detected_hd_hits": hit_count,
-        "domain_id": "",
-        "target_hmm_id": "",
-        "hmm_name": "",
-        "hmm_accession": "",
-        "hmm_source": "",
-        "domain_color": "",
-        "full_sequence_evalue": None,
-        "full_sequence_bitscore": None,
-        "full_sequence_bias": None,
-        "domain_cevalue": None,
-        "domain_ievalue": None,
-        "domain_bitscore": None,
-        "bitscore": None,
-        "bias": None,
-        "ali_from": None,
-        "ali_to": None,
-        "env_from": None,
-        "env_to": None,
-        "ali_length": None,
-        "env_length": None,
-        "env_minus_ali": None,
+        "original_length": record.length,
+        "has_homeodomain": candidate_count > 0,
+        "number_of_raw_hmm_hits": raw_hit_count,
+        "number_of_hd_candidates": candidate_count,
+        "selected_hmm": "",
+        "selected_hmm_source": "",
         "selected_hd_start": None,
         "selected_hd_end": None,
-        "selected_coordinate_source": "",
+        "selected_hd_length": None,
+        "selected_alignment_length": None,
+        "selected_hmm_model_length": None,
+        "selected_hmm_alignment_start": None,
+        "selected_hmm_alignment_end": None,
+        "selected_hmm_coverage": None,
+        "selected_domain_ievalue": None,
+        "selected_domain_bitscore": None,
+        "supporting_hmms": "",
+        "number_of_supporting_hmms": 0,
+        "selected_env_from": None,
+        "selected_env_to": None,
+        "selected_env_length": None,
+        "selected_env_minus_ali": None,
+        "hmm_header_type_disagreement": False,
         "n_terminal_length_before_hd": None,
-        "homeodomain_length": None,
         "c_terminal_length_after_hd": None,
-        "hd_type": "",
     }
 
 
-def _hit_columns(hit, protein_length: int) -> dict[str, object]:
-    hd_length = hit.selected_hd_end - hit.selected_hd_start + 1
+def _selected_candidate_columns(
+    candidate,
+    protein_length: int,
+    profile_by_id,
+    header_hd_type: str = "",
+) -> dict[str, object]:
+    hit = candidate.representative_hit
+    profile = profile_by_id[hit.domain_id]
+    expected = {str(value).upper() for value in profile.expected_hd_types}
+    header_type = str(header_hd_type).upper()
     return {
-        "domain_id": hit.domain_id,
-        "target_hmm_id": hit.target_hmm_id,
-        "hmm_name": hit.hmm_name,
-        "hmm_accession": hit.hmm_accession,
-        "hmm_source": hit.hmm_source,
-        "domain_color": hit.domain_color,
-        "full_sequence_evalue": hit.full_sequence_evalue,
-        "full_sequence_bitscore": hit.full_sequence_bitscore,
-        "full_sequence_bias": hit.full_sequence_bias,
-        "domain_cevalue": hit.domain_cevalue,
-        "domain_ievalue": hit.domain_ievalue,
-        "domain_bitscore": hit.domain_bitscore,
-        "bitscore": hit.bitscore,
-        "bias": hit.bias,
-        "ali_from": hit.ali_from,
-        "ali_to": hit.ali_to,
-        "env_from": hit.env_from,
-        "env_to": hit.env_to,
-        "ali_length": hit.ali_length,
-        "env_length": hit.env_length,
-        "env_minus_ali": hit.env_minus_ali,
-        "selected_hd_start": hit.selected_hd_start,
-        "selected_hd_end": hit.selected_hd_end,
-        "selected_coordinate_source": hit.selected_coordinate_source,
-        "n_terminal_length_before_hd": hit.selected_hd_start - 1,
-        "homeodomain_length": hd_length,
-        "c_terminal_length_after_hd": protein_length - hit.selected_hd_end,
+        "selected_hmm": hit.domain_id,
+        "selected_hmm_source": hit.hmm_source,
+        "selected_hd_start": hit.ali_from,
+        "selected_hd_end": hit.ali_to,
+        "selected_hd_length": hit.ali_length,
+        "selected_alignment_length": hit.ali_length,
+        "selected_hmm_model_length": hit.hmm_model_length,
+        "selected_hmm_alignment_start": hit.hmm_from,
+        "selected_hmm_alignment_end": hit.hmm_to,
+        "selected_hmm_coverage": hit.hmm_coverage,
+        "selected_domain_ievalue": hit.domain_ievalue,
+        "selected_domain_bitscore": hit.domain_bitscore,
+        "supporting_hmms": ";".join(candidate.supporting_hmms),
+        "number_of_supporting_hmms": candidate.number_of_supporting_hmms,
+        "selected_env_from": hit.env_from,
+        "selected_env_to": hit.env_to,
+        "selected_env_length": hit.env_length,
+        "selected_env_minus_ali": hit.env_minus_ali,
+        "hmm_header_type_disagreement": bool(expected and header_type and header_type not in expected),
+        "n_terminal_length_before_hd": hit.ali_from - 1,
+        "c_terminal_length_after_hd": protein_length - hit.ali_to,
     }
 
 
-def _domain_hit_row(hit, record, hd_type_patterns: dict[str, str]) -> dict[str, object]:
-    protein_length = record.length if record is not None else hit.hmmer_target_length
-    hd_length = hit.selected_hd_end - hit.selected_hd_start + 1
-    row = {
-        "input_name": hit.input_name,
-        "source": hit.input_name,
-        "protein_id": hit.protein_id,
-        "query_protein_id": hit.query_protein_id,
-        "protein_header": record.header if record is not None else "",
-        "protein_length": protein_length,
-        "domain_id": hit.domain_id,
-        "target_hmm_id": hit.target_hmm_id,
-        "hmm_name": hit.hmm_name,
-        "hmm_accession": hit.hmm_accession,
-        "hmm_source": hit.hmm_source,
-        "domain_color": hit.domain_color,
-        "full_sequence_evalue": hit.full_sequence_evalue,
-        "full_sequence_bitscore": hit.full_sequence_bitscore,
-        "full_sequence_bias": hit.full_sequence_bias,
-        "domain_ievalue": hit.domain_ievalue,
-        "domain_cevalue": hit.domain_cevalue,
-        "domain_bitscore": hit.domain_bitscore,
-        "bitscore": hit.bitscore,
-        "bias": hit.bias,
-        "ali_from": hit.ali_from,
-        "ali_to": hit.ali_to,
-        "env_from": hit.env_from,
-        "env_to": hit.env_to,
-        "ali_length": hit.ali_length,
-        "env_length": hit.env_length,
-        "env_minus_ali": hit.env_minus_ali,
-        "selected_hd_start": hit.selected_hd_start,
-        "selected_hd_end": hit.selected_hd_end,
-        "selected_coordinate_source": hit.selected_coordinate_source,
-        "n_terminal_length_before_hd": hit.selected_hd_start - 1,
-        "homeodomain_length": hd_length,
-        "c_terminal_length_after_hd": protein_length - hit.selected_hd_end,
-        "hmmer_target_length": hit.hmmer_target_length,
-        "domain_number": hit.domain_number,
-        "domain_count": hit.domain_count,
-        "accuracy": hit.accuracy,
-        "target_description": hit.target_description,
-    }
-    row["hd_type"] = infer_hd_type(row, hd_type_patterns)
-    return row
+def _raw_hit_rows(all_hits, record_lookup, header_by_key) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for hit in all_hits:
+        key = (hit.input_name, hit.protein_id)
+        record = record_lookup.get(key)
+        annotation = header_by_key.get(key)
+        rows.append(
+            {
+                "input_name": hit.input_name,
+                "protein_id": hit.protein_id,
+                "original_header": record.header if record else "",
+                "analysis_group": annotation.analysis_group if annotation else "",
+                "configured_hmm_id": hit.domain_id,
+                "hmm_source": hit.hmm_source,
+                "hmm_name": hit.hmm_name,
+                "hmm_accession": hit.hmm_accession,
+                "hmm_model_length": hit.hmm_model_length,
+                "hmm_from": hit.hmm_from,
+                "hmm_to": hit.hmm_to,
+                "hmm_alignment_length": hit.hmm_alignment_length,
+                "hmm_coverage": hit.hmm_coverage,
+                "ali_from": hit.ali_from,
+                "ali_to": hit.ali_to,
+                "sequence_alignment_length": hit.sequence_alignment_length,
+                "env_from": hit.env_from,
+                "env_to": hit.env_to,
+                "env_length": hit.env_length,
+                "env_minus_ali": hit.env_minus_ali,
+                "full_sequence_evalue": hit.full_sequence_evalue,
+                "full_sequence_bitscore": hit.full_sequence_bitscore,
+                "full_sequence_bias": hit.full_sequence_bias,
+                "domain_cevalue": hit.domain_cevalue,
+                "domain_ievalue": hit.domain_ievalue,
+                "domain_bitscore": hit.domain_bitscore,
+                "bias": hit.bias,
+                "target_sequence_length": hit.hmmer_target_length,
+                "domain_number": hit.domain_number,
+                "domain_count": hit.domain_count,
+                "accuracy": hit.accuracy,
+                "target_description": hit.target_description,
+            }
+        )
+    return rows
+
+
+def _candidate_rows(candidates_by_key, selected_by_key, record_lookup, header_by_key) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for key, candidates in sorted(candidates_by_key.items()):
+        selected = selected_by_key.get(key)
+        for candidate in candidates:
+            row = candidate.to_dict(header_by_key[key].analysis_group)
+            row["original_header"] = record_lookup[key].header
+            row["is_selected_candidate"] = candidate is selected
+            rows.append(row)
+    return rows
+
+
+def _validate_input_files(config) -> None:
+    from .hmmer import validate_internal_threshold_metadata
+
+    missing_inputs = [str(value.fasta) for value in config.inputs if not value.fasta.is_file()]
+    missing_hmms = [str(value.hmm) for value in config.hmms if not value.hmm.is_file()]
+    if missing_inputs:
+        raise FileNotFoundError("Missing input FASTA file(s): " + ", ".join(missing_inputs))
+    if missing_hmms:
+        raise FileNotFoundError("Missing configured HMM file(s): " + ", ".join(missing_hmms))
+    for profile in config.hmms:
+        validate_internal_threshold_metadata(profile)
+
+
+def _log_hmm_configuration(config) -> None:
+    from .hmmer import describe_post_filter
+
+    groups_by_hmm: dict[str, list[str]] = {profile.id: [] for profile in config.hmms}
+    for group, ids in config.hmm_routing.items():
+        for hmm_id in ids:
+            groups_by_hmm[hmm_id].append(group)
+    for profile in config.hmms:
+        post_filter = describe_post_filter(profile.post_filter)
+        LOGGER.info(
+            "HMM: %s\nProfile: %s\nGroups: %s\nInternal threshold: %s\nPost-filter: %s",
+            profile.id,
+            profile.hmm,
+            ", ".join(groups_by_hmm[profile.id]) or "none",
+            profile.internal_threshold.mode,
+            post_filter,
+        )
+        if profile.internal_threshold.mode != "default" and profile.post_filter.mode != "none":
+            LOGGER.warning(
+                "HMM %s uses two sequential filters (not merged): HMMER internal %s, then pipeline %s",
+                profile.id,
+                profile.internal_threshold.mode,
+                post_filter,
+            )
+
+
+def _resolved_hmm_configuration_rows(config) -> list[dict[str, object]]:
+    from .hmmer import describe_post_filter
+
+    groups_by_hmm: dict[str, list[str]] = {profile.id: [] for profile in config.hmms}
+    for group, ids in config.hmm_routing.items():
+        for hmm_id in ids:
+            groups_by_hmm[hmm_id].append(group)
+    return [
+        {
+            "hmm_id": profile.id,
+            "profile": str(profile.hmm),
+            "source": profile.source,
+            "groups": ";".join(groups_by_hmm[profile.id]),
+            "internal_threshold_mode": profile.internal_threshold.mode,
+            "hmmsearch_flag": (
+                "" if profile.internal_threshold.mode == "default" else f"--{profile.internal_threshold.mode}"
+            ),
+            "post_filter_mode": profile.post_filter.mode,
+            "post_filter_value": profile.post_filter.value,
+            "post_filter_description": describe_post_filter(profile.post_filter),
+        }
+        for profile in config.hmms
+    ]
+
+
+def _ordered_frame(pd, frame, columns: list[str]):
+    for column in columns:
+        if column not in frame.columns:
+            frame[column] = None
+    return frame[columns]
 
 
 def _write_tsv(frame, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     frame.to_csv(path, sep="\t", index=False)
 
 
+def _optional_int(value: object) -> int | None:
+    try:
+        if value is None or str(value).lower() in {"", "nan", "none"}:
+            return None
+        return int(float(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _safe_filename(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(value)).strip("_") or "unnamed"
+
+
 def _log_qc_counts(warnings: Iterable[object]) -> None:
-    counts = Counter(warning.category for warning in warnings)
-    for category, count in sorted(counts.items()):
+    for category, count in sorted(Counter(warning.category for warning in warnings).items()):
         LOGGER.warning("QC %s: %s", category, count)
 
 
@@ -579,4 +709,3 @@ def _configure_logging(level: str) -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         stream=sys.stderr,
     )
-

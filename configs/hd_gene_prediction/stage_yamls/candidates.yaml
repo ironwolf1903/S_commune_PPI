@@ -1,21 +1,14 @@
 # Repository-level stage output root, resolved relative to this YAML file.
 pipeline:
-  output_root: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction
+  output_root: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/test/hd_gene_prediction
 
 upstream:
   # Authoritative stage-01 completion contract; files alone are insufficient.
-  miniprot_manifest: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction/manifests/01_miniprot.json
+  miniprot_manifest: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/test/hd_gene_prediction/manifests/01_miniprot.json
   # Verify every hash recorded for required stage-01 outputs.
   verify_hashes: true
   # Normally reject stage 01 if any work unit genuinely failed.
   allow_upstream_failures: false
-
-storage:
-  layout: sample_centric
-  minimize_file_count: true
-  write_empty_placeholder_files: false
-  preserve_raw_external_outputs: false
-  compress_large_text_outputs: false
 
 candidate_grouping:
   # Protein alignments on opposite strands normally represent separate genes.
@@ -25,8 +18,6 @@ candidate_grouping:
   minimum_overlap_fraction: 0.1
   # Non-overlapping alignments no farther apart than this may be grouped.
   maximum_gap_bp: 250
-  # Fixed supported anti-bridging grouping implementation.
-  grouping_strategy: constrained_connected_components
   # Hard bounds: a merge violating any bound is split, never discarded.
   maximum_candidate_span_bp: 15000
   maximum_distinct_queries: 8
@@ -34,7 +25,6 @@ candidate_grouping:
   split_overbroad_components: true
   # Evidence score is generated upstream on a 0–1 scale.
   best_alignment:
-    primary_metric: evidence_score
     tie_breakers:
       - query_coverage
       - identity
@@ -48,7 +38,6 @@ candidate_neighborhoods:
   maximum_candidates_per_neighborhood: 6
   # allow_mixed or same_strand.
   strand_policy: allow_mixed
-  merge_strategy: constrained_proximity
 
 full_scaffold_selection:
   enabled: true
@@ -60,6 +49,11 @@ full_scaffold_selection:
   maximum_expected_neighborhoods: 2
   # keep_all_and_alert or apply_policy_and_alert.
   on_excess_neighborhoods: apply_policy_and_alert
+
+# Reassign selected neighborhoods using unique Schizophyllum Aa versus Ab
+# supporting query IDs. Outgroup queries are audited but never vote.
+sublocus_reassignment:
+  enabled: true
 
 execution:
   # null uses SLURM_CPUS_PER_TASK and then os.cpu_count().

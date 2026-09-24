@@ -16,6 +16,7 @@ import csv
 import json
 import logging
 import os
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -68,7 +69,7 @@ from hd_gene_prediction.common.paths import (  # noqa: E402
 
 LOGGER = logging.getLogger("hd_gene_prediction.02_candidates")
 STAGE_NAME = "02_candidates"
-STAGE_VERSION = "2.0"
+STAGE_VERSION = "3.0"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "pipeline": {"output_root": None},
@@ -77,25 +78,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "verify_hashes": True,
         "allow_upstream_failures": False,
     },
-    "storage": {
-        "layout": "sample_centric",
-        "minimize_file_count": True,
-        "write_empty_placeholder_files": False,
-        "preserve_raw_external_outputs": False,
-        "compress_large_text_outputs": False,
-    },
     "candidate_grouping": {
         "require_same_strand": True,
         "minimum_overlap_bp": 1,
         "minimum_overlap_fraction": 0.0,
         "maximum_gap_bp": 250,
-        "grouping_strategy": "constrained_connected_components",
         "maximum_candidate_span_bp": 15000,
         "maximum_distinct_queries": 8,
         "maximum_single_alignment_expansion_bp": 5000,
         "split_overbroad_components": True,
         "best_alignment": {
-            "primary_metric": "evidence_score",
             "tie_breakers": [
                 "query_coverage", "identity", "aligned_query_aa", "alignment_id"
             ],
@@ -106,7 +98,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "maximum_neighborhood_span_bp": 30000,
         "maximum_candidates_per_neighborhood": 8,
         "strand_policy": "allow_mixed",
-        "merge_strategy": "constrained_proximity",
     },
     "full_scaffold_selection": {
         "enabled": True,
@@ -116,6 +107,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "maximum_expected_neighborhoods": 2,
         "on_excess_neighborhoods": "apply_policy_and_alert",
     },
+    "sublocus_reassignment": {"enabled": True},
     "execution": {
         "total_cpus": None,
         "maximum_parallel_work_units": None,
@@ -133,6 +125,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
 GENE_COLUMNS = (
     "candidate_id", "record_key", "work_unit_id", "sample", "locus",
+    "original_sublocus", "inferred_sublocus", "reassigned",
     "source_fasta", "source_record", "scaffold", "region_type", "strand",
     "start_0based", "end_0based_exclusive", "start_1based",
     "end_1based_inclusive", "span_bp", "alignment_count", "alignment_ids",
@@ -143,11 +136,18 @@ GENE_COLUMNS = (
 )
 NEIGHBORHOOD_COLUMNS = (
     "neighborhood_id", "record_key", "work_unit_id", "sample", "locus",
+    "original_sublocus", "inferred_sublocus", "reassigned",
     "source_fasta", "source_record", "scaffold", "region_type",
     "strand_summary", "start_0based", "end_0based_exclusive", "start_1based",
     "end_1based_inclusive", "span_bp", "candidate_count", "candidate_ids",
     "distinct_query_ids", "best_evidence_score", "selected", "selection_policy",
     "selection_reason", "neighborhood_flags",
+)
+SUBLOCUS_REASSIGNMENT_COLUMNS = (
+    "sample", "scaffold", "candidate_id", "neighborhood_id",
+    "original_sublocus", "inferred_sublocus", "reassigned",
+    "aa_query_count", "ab_query_count", "aa_query_ids", "ab_query_ids",
+    "outgroup_query_count", "outgroup_query_ids", "warning",
 )
 
 
@@ -222,18 +222,12 @@ def load_candidate_config(path: Path) -> dict[str, Any]:
     except yaml.YAMLError as exc:
         raise CandidateConfigurationError(f"Invalid YAML in {path}: {exc}") from exc
     config = strict_merge(DEFAULT_CONFIG, user)
-    if config["storage"]["layout"] != "sample_centric":
-        raise CandidateConfigurationError("storage.layout must be sample_centric")
     for key_path in (("pipeline", "output_root"), ("upstream", "miniprot_manifest")):
         section, key = key_path
         if not config[section][key]:
             raise CandidateConfigurationError(f"{section}.{key} is required")
         config[section][key] = str(resolve_config_path(config[section][key], path))
     grouping = config["candidate_grouping"]
-    if grouping["grouping_strategy"] != "constrained_connected_components":
-        raise CandidateConfigurationError("Unsupported candidate grouping strategy")
-    if config["candidate_neighborhoods"]["merge_strategy"] != "constrained_proximity":
-        raise CandidateConfigurationError("Unsupported neighborhood merge strategy")
     if config["candidate_neighborhoods"]["strand_policy"] not in {
         "allow_mixed", "same_strand"
     }:
@@ -246,15 +240,15 @@ def load_candidate_config(path: Path) -> dict[str, Any]:
         "keep_all_and_alert", "apply_policy_and_alert"
     }:
         raise CandidateConfigurationError("Invalid on_excess_neighborhoods policy")
-    if grouping["best_alignment"]["primary_metric"] != "evidence_score":
-        raise CandidateConfigurationError(
-            "candidate_grouping.best_alignment.primary_metric must be evidence_score"
-        )
     allowed_ties = {"query_coverage", "identity", "aligned_query_aa", "alignment_id"}
     unknown_ties = set(grouping["best_alignment"]["tie_breakers"]) - allowed_ties
     if unknown_ties:
         raise CandidateConfigurationError(
             f"Unsupported best-alignment tie breakers: {sorted(unknown_ties)}"
+        )
+    if not isinstance(config["sublocus_reassignment"]["enabled"], bool):
+        raise CandidateConfigurationError(
+            "sublocus_reassignment.enabled must be true or false"
         )
     return config
 
@@ -883,6 +877,65 @@ def select_neighborhoods(
     return CandidateSelectionResult(selected, policy, tuple(alerts))
 
 
+def classify_selected_neighborhood_sublocus(
+    record: dict[str, str], neighborhood: CandidateNeighborhood,
+    candidates_by_id: dict[str, GeneCandidate], enabled: bool,
+) -> list[dict[str, Any]]:
+    """Assign one selected neighborhood using unique Schizophyllum queries.
+
+    Query IDs beginning with ``Aa`` or ``Ab`` are the only votes. All other
+    query classes are retained as outgroup diagnostics but cannot influence
+    the result. Equal votes preserve the original extraction sublocus.
+    """
+    query_ids = set(neighborhood.distinct_query_ids)
+    aa_ids = sorted(
+        item for item in query_ids if re.match(r"^Aa(?:\d|_)", item)
+    )
+    ab_ids = sorted(
+        item for item in query_ids if re.match(r"^Ab(?:\d|_)", item)
+    )
+    outgroups = sorted(query_ids - set(aa_ids) - set(ab_ids))
+    original = record["locus"]
+    warning_parts = ["outgroup_support_present"] if outgroups else []
+    if not enabled:
+        inferred = original
+        warning_parts.append("sublocus_reassignment_disabled")
+    elif len(aa_ids) > len(ab_ids):
+        inferred = "mat_Aa"
+    elif len(ab_ids) > len(aa_ids):
+        inferred = "mat_Ab"
+    else:
+        inferred = original
+        warning_parts.append(
+            "no_schizophyllum_support_original_retained"
+            if not aa_ids and not ab_ids
+            else "ambiguous_equal_support_original_retained"
+        )
+    reassigned = inferred != original
+    neighborhood.original_sublocus = original
+    neighborhood.inferred_sublocus = inferred
+    neighborhood.reassigned = reassigned
+    rows: list[dict[str, Any]] = []
+    for candidate_id in neighborhood.candidate_ids:
+        candidate = candidates_by_id[candidate_id]
+        candidate.original_sublocus = original
+        candidate.inferred_sublocus = inferred
+        candidate.reassigned = reassigned
+        rows.append({
+            "sample": record["sample"], "scaffold": neighborhood.scaffold,
+            "candidate_id": candidate_id,
+            "neighborhood_id": neighborhood.neighborhood_id,
+            "original_sublocus": original, "inferred_sublocus": inferred,
+            "reassigned": str(reassigned).lower(),
+            "aa_query_count": len(aa_ids), "ab_query_count": len(ab_ids),
+            "aa_query_ids": ";".join(aa_ids), "ab_query_ids": ";".join(ab_ids),
+            "outgroup_query_count": len(outgroups),
+            "outgroup_query_ids": ";".join(outgroups),
+            "warning": ";".join(warning_parts),
+        })
+    return rows
+
+
 def process_record(
     record: dict[str, str],
     alignments: Sequence[MiniprotAlignment],
@@ -938,6 +991,8 @@ def process_record(
     )
     alerts.extend(selection.alerts)
     selected_ids = set(selection.selected_neighborhood_ids)
+    candidates_by_id = {item.candidate_id: item for item in candidates}
+    reassignments: list[dict[str, Any]] = []
     for neighborhood in neighborhoods:
         neighborhood.selected = neighborhood.neighborhood_id in selected_ids
         neighborhood.selection_policy = selection.policy
@@ -945,9 +1000,21 @@ def process_record(
             f"selected_by_{selection.policy}" if neighborhood.selected
             else f"not_selected_by_{selection.policy}"
         )
+        if neighborhood.selected:
+            reassignments.extend(classify_selected_neighborhood_sublocus(
+                record, neighborhood, candidates_by_id,
+                config.get("sublocus_reassignment", {}).get("enabled", True),
+            ))
+        else:
+            neighborhood.original_sublocus = record["locus"]
+            neighborhood.inferred_sublocus = record["locus"]
+            for candidate_id in neighborhood.candidate_ids:
+                candidates_by_id[candidate_id].original_sublocus = record["locus"]
+                candidates_by_id[candidate_id].inferred_sublocus = record["locus"]
     return CandidateWorkUnitResult(
         record["record_key"], "completed", candidates, candidate_members,
         neighborhoods, neighborhood_members, alerts,
+        sublocus_reassignments=reassignments,
     )
 
 
@@ -965,7 +1032,11 @@ def gene_row(candidate: GeneCandidate, root: Path) -> dict[str, Any]:
     return {
         "candidate_id": candidate.candidate_id, "record_key": candidate.record_key,
         "work_unit_id": candidate.work_unit_id, "sample": candidate.sample,
-        "locus": candidate.locus, "source_fasta": relative_path(candidate.source_fasta, root),
+        "locus": candidate.inferred_sublocus or candidate.locus,
+        "original_sublocus": candidate.original_sublocus or candidate.locus,
+        "inferred_sublocus": candidate.inferred_sublocus or candidate.locus,
+        "reassigned": str(candidate.reassigned).lower(),
+        "source_fasta": relative_path(candidate.source_fasta, root),
         "source_record": candidate.source_record, "scaffold": candidate.scaffold,
         "region_type": candidate.region_type, "strand": candidate.strand,
         "start_0based": candidate.start, "end_0based_exclusive": candidate.end,
@@ -999,7 +1070,11 @@ def neighborhood_row(neighborhood: CandidateNeighborhood, root: Path) -> dict[st
     return {
         "neighborhood_id": neighborhood.neighborhood_id,
         "record_key": neighborhood.record_key, "work_unit_id": neighborhood.work_unit_id,
-        "sample": neighborhood.sample, "locus": neighborhood.locus,
+        "sample": neighborhood.sample,
+        "locus": neighborhood.inferred_sublocus or neighborhood.locus,
+        "original_sublocus": neighborhood.original_sublocus or neighborhood.locus,
+        "inferred_sublocus": neighborhood.inferred_sublocus or neighborhood.locus,
+        "reassigned": str(neighborhood.reassigned).lower(),
         "source_fasta": relative_path(neighborhood.source_fasta, root),
         "source_record": neighborhood.source_record, "scaffold": neighborhood.scaffold,
         "region_type": neighborhood.region_type, "strand_summary": neighborhood.strand_summary,
@@ -1058,6 +1133,9 @@ def write_record_outputs(
     files = {
         "candidates.tsv": (GENE_COLUMNS, genes),
         "neighborhoods.tsv": (NEIGHBORHOOD_COLUMNS, neighborhoods),
+        "sublocus_reassignment.tsv": (
+            SUBLOCUS_REASSIGNMENT_COLUMNS, result.sublocus_reassignments
+        ),
     }
     for filename, (columns, rows) in files.items():
         path = directory / filename
@@ -1194,11 +1272,28 @@ def load_sample_centric_upstream(
     records: dict[str, dict[str, str]] = {}
     grouped: dict[str, list[MiniprotAlignment]] = {}
     for entry in sorted(manifest.get("work_units", []), key=lambda item: item["work_unit_id"]):
+        # The global Stage-01 manifest is authoritative for biological
+        # eligibility. Skip no-hit/rejected-only records before touching their
+        # optional per-contig files, which storage cleanup may have removed.
+        entry_status = entry.get("status")
+        if entry_status == "no_hit" or (
+            isinstance(entry_status, str)
+            and (
+                entry_status.startswith("failed")
+                or entry_status in {"error", "interrupted", "incomplete"}
+            )
+        ):
+            continue
+        if entry_status != "completed":
+            raise ValueError(
+                f"{entry['work_unit_id']}: stage 01 is not reusable: "
+                f"{entry_status!r}"
+            )
         manifest_file = pipeline_root / entry["contig_manifest"]
         contig = load_contig_manifest(manifest_file, entry["work_unit_id"])
         identity = contig["work_unit"]
         stage = contig["stages"]["01_miniprot"]
-        if stage.get("status") not in {"completed", "no_hit"}:
+        if stage.get("status") != "completed":
             raise ValueError(
                 f"{entry['work_unit_id']}: stage 01 is not reusable: "
                 f"{stage.get('status')!r}"
@@ -1282,6 +1377,7 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
         "candidate_grouping": config["candidate_grouping"],
         "candidate_neighborhoods": config["candidate_neighborhoods"],
         "full_scaffold_selection": config["full_scaffold_selection"],
+        "sublocus_reassignment": config["sublocus_reassignment"],
     })
     results = []
     pending = []
@@ -1321,7 +1417,23 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
                 relevant_hash, alignment_signature(grouped.get(result.record_key, [])),
                 config["provenance"]["hash_outputs"],
             )
-    output_entries: list[dict[str, Any]] = []
+    reassignment_path = pipeline_paths.summaries / "sublocus_reassignment.tsv"
+    reassignment_rows = sorted(
+        (row for result in results for row in result.sublocus_reassignments),
+        key=lambda row: (
+            row["sample"], row["scaffold"], row["neighborhood_id"],
+            row["candidate_id"],
+        ),
+    )
+    atomic_write_tsv(
+        reassignment_path, SUBLOCUS_REASSIGNMENT_COLUMNS, reassignment_rows
+    )
+    output_entries: list[dict[str, Any]] = [{
+        "path": relative_path(reassignment_path, root),
+        "sha256": sha256_file(reassignment_path)
+        if config["provenance"]["hash_outputs"] else None,
+        "size_bytes": reassignment_path.stat().st_size,
+    }]
     work_entries = [{
         "work_unit_id": result.record_key,
         "sample": records[result.record_key]["sample"],
@@ -1351,6 +1463,9 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
             for item in results
         ),
         "alerts": sum(len(item.alerts) for item in results),
+        "reassigned_candidates": sum(
+            row["reassigned"] == "true" for row in reassignment_rows
+        ),
     }
     manifest = {
         "schema_version": SCHEMA_VERSION,

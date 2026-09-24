@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable
 
-from .config import DomainConfig, HmmerConfig
+from .config import DomainConfig, HmmerConfig, PostFilterConfig
 
 LOGGER = logging.getLogger(__name__)
 
@@ -37,8 +37,12 @@ class HmmerHit:
     bias: float
     hmm_from: int
     hmm_to: int
+    hmm_model_length: int
+    hmm_alignment_length: int
+    hmm_coverage: float
     ali_from: int
     ali_to: int
+    sequence_alignment_length: int
     env_from: int
     env_to: int
     ali_length: int
@@ -57,39 +61,66 @@ class HmmerHit:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class HdCandidate:
+    """One biological HD candidate supported by one or more profile hits."""
+
+    input_name: str
+    protein_id: str
+    candidate_number: int
+    representative_hit: HmmerHit
+    raw_hit_count: int
+    supporting_hmms: tuple[str, ...]
+    support_intersection_start: int | None
+    support_intersection_end: int | None
+    support_union_start: int
+    support_union_end: int
+
+    @property
+    def number_of_supporting_hmms(self) -> int:
+        return len(self.supporting_hmms)
+
+    def to_dict(self, analysis_group: str = "") -> dict[str, object]:
+        hit = self.representative_hit
+        return {
+            "input_name": self.input_name,
+            "protein_id": self.protein_id,
+            "analysis_group": analysis_group,
+            "candidate_number": self.candidate_number,
+            "representative_hmm": hit.domain_id,
+            "representative_hmm_source": hit.hmm_source,
+            "selected_hd_start": hit.ali_from,
+            "selected_hd_end": hit.ali_to,
+            "selected_hd_length": hit.ali_length,
+            "selected_hmm_coverage": hit.hmm_coverage,
+            "selected_domain_ievalue": hit.domain_ievalue,
+            "selected_domain_bitscore": hit.domain_bitscore,
+            "raw_hit_count": self.raw_hit_count,
+            "number_of_supporting_hmms": self.number_of_supporting_hmms,
+            "supporting_hmms": ";".join(self.supporting_hmms),
+            "support_intersection_start": self.support_intersection_start,
+            "support_intersection_end": self.support_intersection_end,
+            "support_union_start": self.support_union_start,
+            "support_union_end": self.support_union_end,
+        }
+
+
 def build_hmmsearch_command(
     executable: str,
     domtblout: Path,
-    domain_hmm: Path,
+    domain: DomainConfig,
     fasta: Path,
     hmmer: HmmerConfig,
 ) -> list[str]:
-    """Build the local hmmsearch command from config options."""
+    """Build ``hmmsearch`` arguments using only the profile's internal cutoff."""
 
     command = [executable, "--domtblout", str(domtblout)]
-
-    if hmmer.use_cut_ga:
-        command.append("--cut_ga")
-    if hmmer.use_cut_tc:
-        command.append("--cut_tc")
-    if hmmer.use_cut_nc:
-        command.append("--cut_nc")
-
-    _append_hmmer_option(command, "-E", hmmer.report_seq_evalue)
-    _append_hmmer_option(command, "--domE", hmmer.report_dom_evalue)
-    _append_hmmer_option(command, "--incE", hmmer.include_seq_evalue)
-    _append_hmmer_option(command, "--incdomE", hmmer.include_dom_evalue)
-    _append_hmmer_option(command, "-T", hmmer.report_seq_bitscore)
-    _append_hmmer_option(command, "--domT", hmmer.report_dom_bitscore)
-    _append_hmmer_option(command, "--incT", hmmer.include_seq_bitscore)
-    _append_hmmer_option(command, "--incdomT", hmmer.include_dom_bitscore)
-
-    _append_hmmer_option(command, "-Z", hmmer.database_size)
-    _append_hmmer_option(command, "--domZ", hmmer.domain_database_size)
-    _append_hmmer_option(command, "--cpu", hmmer.cpu)
-
-    command.extend(hmmer.extra_args)
-    command.extend([str(domain_hmm), str(fasta)])
+    mode = domain.internal_threshold.mode
+    if mode != "default":
+        command.append(f"--{mode}")
+    if hmmer.cpus is not None:
+        command.extend(["--cpu", str(hmmer.cpus)])
+    command.extend([str(domain.hmm), str(fasta)])
     return command
 
 
@@ -99,9 +130,13 @@ def run_hmmsearch(
     hmmer: HmmerConfig,
     output_dir: Path,
     input_name: str,
+    output_label: str | None = None,
 ) -> Path:
     """Run hmmsearch and return the domtblout path."""
 
+    if not domain.hmm.exists():
+        raise FileNotFoundError(f"HMM file does not exist: {domain.hmm}")
+    validate_internal_threshold_metadata(domain)
     executable = shutil.which(hmmer.executable)
     if executable is None:
         raise RuntimeError(
@@ -110,16 +145,25 @@ def run_hmmsearch(
         )
     if not fasta.exists():
         raise FileNotFoundError(f"Input FASTA does not exist: {fasta}")
-    if not domain.hmm.exists():
-        raise FileNotFoundError(f"HMM file does not exist: {domain.hmm}")
-
     output_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"{_safe_filename(input_name)}__{_safe_filename(domain.id)}"
+    stem = f"{_safe_filename(output_label or input_name)}__{_safe_filename(domain.id)}"
     domtblout = output_dir / f"{stem}.domtblout"
     log_path = output_dir / f"{stem}.hmmsearch.log"
 
-    command = build_hmmsearch_command(executable, domtblout, domain.hmm, fasta, hmmer)
+    command = build_hmmsearch_command(executable, domtblout, domain, fasta, hmmer)
     command_text = shlex.join(command)
+
+    inputs_older_than_output = (
+        domtblout.exists()
+        and domtblout.stat().st_mtime >= fasta.stat().st_mtime
+        and domtblout.stat().st_mtime >= domain.hmm.stat().st_mtime
+    )
+    if hmmer.reuse_existing and inputs_older_than_output and log_path.exists():
+        first_log_line = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
+        if first_log_line == [f"$ {command_text}"]:
+            LOGGER.info("Reusing existing HMMER domtblout with matching command: %s", domtblout)
+            return domtblout
+        LOGGER.info("HMMER command changed; regenerating %s", domtblout)
 
     LOGGER.info("Running HMMER: %s", command_text)
     completed = subprocess.run(
@@ -142,12 +186,11 @@ def parse_domtblout(
     domtblout: Path,
     input_name: str,
     domain: DomainConfig,
-    hmmer: HmmerConfig,
 ) -> list[HmmerHit]:
-    """Parse a HMMER --domtblout file, retaining hits that pass configured thresholds."""
+    """Parse domtblout and apply this profile's explicit pipeline post-filter."""
 
     hits: list[HmmerHit] = []
-    selected_source = "envelope" if hmmer.use_envelope_coordinates else "alignment"
+    selected_source = "alignment"
 
     with domtblout.open("r", encoding="utf-8") as handle:
         for line_number, line in enumerate(handle, start=1):
@@ -163,11 +206,10 @@ def parse_domtblout(
             domain_cevalue = _parse_float(fields[11])
             domain_ievalue = _parse_float(fields[12])
             domain_bitscore = _parse_float(fields[13])
-            if not passes_hmmer_filter(
-                hmmer,
+            if not passes_post_filter(
+                domain.post_filter,
                 full_sequence_evalue=full_evalue,
                 domain_ievalue=domain_ievalue,
-                domain_cevalue=domain_cevalue,
                 full_sequence_bitscore=full_sequence_bitscore,
                 domain_bitscore=domain_bitscore,
             ):
@@ -177,13 +219,14 @@ def parse_domtblout(
             ali_to = _parse_int(fields[18])
             env_from = _parse_int(fields[19])
             env_to = _parse_int(fields[20])
+            hmm_from = _parse_int(fields[15])
+            hmm_to = _parse_int(fields[16])
+            hmm_model_length = _parse_int(fields[5])
+            hmm_alignment_length = hmm_to - hmm_from + 1
             ali_length = ali_to - ali_from + 1
             env_length = env_to - env_from + 1
             env_minus_ali = env_length - ali_length
-            if hmmer.use_envelope_coordinates:
-                selected_start, selected_end = env_from, env_to
-            else:
-                selected_start, selected_end = ali_from, ali_to
+            selected_start, selected_end = ali_from, ali_to
 
             target_description = fields[22] if len(fields) >= 23 else ""
             hits.append(
@@ -205,10 +248,14 @@ def parse_domtblout(
                     domain_bitscore=domain_bitscore,
                     bitscore=domain_bitscore,
                     bias=_parse_float(fields[14]),
-                    hmm_from=_parse_int(fields[15]),
-                    hmm_to=_parse_int(fields[16]),
+                    hmm_from=hmm_from,
+                    hmm_to=hmm_to,
+                    hmm_model_length=hmm_model_length,
+                    hmm_alignment_length=hmm_alignment_length,
+                    hmm_coverage=(hmm_alignment_length / hmm_model_length),
                     ali_from=ali_from,
                     ali_to=ali_to,
+                    sequence_alignment_length=ali_length,
                     env_from=env_from,
                     env_to=env_to,
                     ali_length=ali_length,
@@ -229,70 +276,173 @@ def parse_domtblout(
     return hits
 
 
-def passes_hmmer_filter(
-    hmmer: HmmerConfig,
+def passes_post_filter(
+    post_filter: PostFilterConfig,
     *,
     full_sequence_evalue: float,
     domain_ievalue: float,
-    domain_cevalue: float,
     full_sequence_bitscore: float,
     domain_bitscore: float,
 ) -> bool:
-    """Return whether parsed HMMER metrics pass the configured filter mode."""
+    """Return whether metrics pass the pipeline layer after domtblout parsing."""
 
-    mode = hmmer.filter_mode.lower()
+    mode = post_filter.mode
+    value = post_filter.value
     if mode == "none":
         return True
-    if mode == "evalue":
-        checks: list[bool] = []
-        if hmmer.seq_evalue is not None:
-            checks.append(full_sequence_evalue <= hmmer.seq_evalue)
-        if hmmer.domain_ievalue is not None:
-            checks.append(domain_ievalue <= hmmer.domain_ievalue)
-        if hmmer.domain_cevalue is not None:
-            checks.append(domain_cevalue <= hmmer.domain_cevalue)
-        if not checks:
-            raise ValueError(
-                "HMMER evalue filtering requires seq_evalue, domain_ievalue, or domain_cevalue."
-            )
-        return all(checks)
-    if mode == "bitscore":
-        checks = []
-        if hmmer.seq_bitscore is not None:
-            checks.append(full_sequence_bitscore >= hmmer.seq_bitscore)
-        if hmmer.dom_bitscore is not None:
-            checks.append(domain_bitscore >= hmmer.dom_bitscore)
-        if not checks:
-            raise ValueError("HMMER bitscore filtering requires seq_bitscore or dom_bitscore.")
-        return all(checks)
-    raise ValueError(f"Unsupported HMMER filter mode: {hmmer.filter_mode}")
+    if value is None:
+        raise ValueError(f"Post-filter mode `{mode}` requires a threshold value.")
+    if mode == "domain_evalue":
+        return domain_ievalue <= value
+    if mode == "domain_bitscore":
+        return domain_bitscore >= value
+    if mode == "sequence_evalue":
+        return full_sequence_evalue <= value
+    if mode == "sequence_bitscore":
+        return full_sequence_bitscore >= value
+    raise ValueError(f"Unsupported pipeline post-filter mode: {mode}")
 
 
-def select_best_hit(hits: Iterable[HmmerHit], filter_mode: str = "evalue") -> HmmerHit | None:
-    """Select the best passing hit using the active filtering mode's primary score."""
+def select_best_hit(hits: Iterable[HmmerHit]) -> HmmerHit | None:
+    """Select by domain i-E-value, bitscore, coverage, then coordinates."""
 
     hit_list = list(hits)
     if not hit_list:
         return None
-    mode = str(filter_mode or "evalue").lower()
-    if mode == "bitscore":
-        return sorted(
-            hit_list,
-            key=lambda hit: (-hit.domain_bitscore, hit.domain_ievalue, hit.selected_hd_start),
-        )[0]
-    return sorted(
-        hit_list,
-        key=lambda hit: (hit.domain_ievalue, -hit.domain_bitscore, hit.selected_hd_start),
-    )[0]
+    return min(hit_list, key=_hit_rank)
 
 
-def _append_hmmer_option(command: list[str], option: str, value: float | int | None) -> None:
-    if value is None:
+def cluster_hd_candidates(
+    hits: Iterable[HmmerHit],
+    overlap_fraction: float = 0.5,
+) -> list[HdCandidate]:
+    """Cluster profile matches into biological candidates by alignment overlap."""
+
+    hit_list = sorted(
+        hits,
+        key=lambda hit: (hit.ali_from, hit.ali_to, hit.domain_id, hit.hmm_name),
+    )
+    if not hit_list:
+        return []
+    if not 0 < overlap_fraction <= 1:
+        raise ValueError("Candidate overlap fraction must be greater than 0 and at most 1.")
+
+    parents = list(range(len(hit_list)))
+
+    def find(index: int) -> int:
+        while parents[index] != index:
+            parents[index] = parents[parents[index]]
+            index = parents[index]
+        return index
+
+    def union(left: int, right: int) -> None:
+        left_root = find(left)
+        right_root = find(right)
+        if left_root != right_root:
+            parents[right_root] = left_root
+
+    for left in range(len(hit_list)):
+        for right in range(left + 1, len(hit_list)):
+            if _overlap_relative_to_shorter(hit_list[left], hit_list[right]) >= overlap_fraction:
+                union(left, right)
+
+    components: dict[int, list[HmmerHit]] = {}
+    for index, hit in enumerate(hit_list):
+        components.setdefault(find(index), []).append(hit)
+    ordered = sorted(
+        components.values(),
+        key=lambda component: (min(hit.ali_from for hit in component), max(hit.ali_to for hit in component)),
+    )
+
+    candidates: list[HdCandidate] = []
+    for candidate_number, component in enumerate(ordered, start=1):
+        representative = select_best_hit(component)
+        assert representative is not None
+        intersection_start = max(hit.ali_from for hit in component)
+        intersection_end = min(hit.ali_to for hit in component)
+        if intersection_start > intersection_end:
+            intersection_start = None
+            intersection_end = None
+        candidates.append(
+            HdCandidate(
+                input_name=representative.input_name,
+                protein_id=representative.protein_id,
+                candidate_number=candidate_number,
+                representative_hit=representative,
+                raw_hit_count=len(component),
+                supporting_hmms=tuple(sorted({hit.domain_id for hit in component})),
+                support_intersection_start=intersection_start,
+                support_intersection_end=intersection_end,
+                support_union_start=min(hit.ali_from for hit in component),
+                support_union_end=max(hit.ali_to for hit in component),
+            )
+        )
+    return candidates
+
+
+def select_best_candidate(
+    candidates: Iterable[HdCandidate],
+) -> HdCandidate | None:
+    """Select the strongest biological candidate without combining its coordinates."""
+
+    values = list(candidates)
+    if not values:
+        return None
+    return min(values, key=lambda candidate: _hit_rank(candidate.representative_hit))
+
+
+def _hit_rank(hit: HmmerHit) -> tuple[object, ...]:
+    deterministic = (
+        -hit.hmm_coverage,
+        hit.ali_from,
+        hit.ali_to,
+        hit.domain_id,
+        hit.hmm_name,
+        hit.domain_number,
+    )
+    return (hit.domain_ievalue, -hit.domain_bitscore, *deterministic)
+
+
+def validate_internal_threshold_metadata(domain: DomainConfig) -> None:
+    """Fail before execution when a requested GA/TC/NC line is unavailable."""
+
+    mode = domain.internal_threshold.mode
+    if mode == "default":
         return
-    command.extend([option, _format_hmmer_cli_value(value)])
+    metadata = {"cut_ga": "GA", "cut_tc": "TC", "cut_nc": "NC"}[mode]
+    text = domain.hmm.read_text(encoding="utf-8", errors="replace")
+    model_blocks = [block for block in text.split("//") if re.search(r"(?m)^HMM\s", block)]
+    if not model_blocks:
+        model_blocks = [text]
+    missing = [index for index, block in enumerate(model_blocks, start=1) if not re.search(rf"(?m)^{metadata}\s+", block)]
+    if missing:
+        detail = f"model block(s) {', '.join(map(str, missing))}" if len(model_blocks) > 1 else "the profile"
+        raise RuntimeError(
+            f"HMM `{domain.id}` requests internal_threshold.mode `{mode}`, but {detail} in "
+            f"{domain.hmm} lacks {metadata} cutoff metadata required by hmmsearch --{mode}."
+        )
 
 
-def _format_hmmer_cli_value(value: float | int) -> str:
+def describe_post_filter(post_filter: PostFilterConfig) -> str:
+    """Return an unambiguous human-readable post-filter description."""
+
+    if post_filter.mode == "none":
+        return "none"
+    comparator = "<=" if post_filter.mode.endswith("evalue") else ">="
+    return f"{post_filter.mode} {comparator} {_format_hmmer_cli_value(post_filter.value)}"
+
+
+def _overlap_relative_to_shorter(left: HmmerHit, right: HmmerHit) -> float:
+    overlap = min(left.ali_to, right.ali_to) - max(left.ali_from, right.ali_from) + 1
+    if overlap <= 0:
+        return 0.0
+    shorter = min(left.ali_length, right.ali_length)
+    return overlap / shorter if shorter > 0 else 0.0
+
+
+def _format_hmmer_cli_value(value: float | int | None) -> str:
+    if value is None:
+        return ""
     if isinstance(value, float):
         return f"{value:.15g}"
     return str(value)
@@ -320,4 +470,3 @@ def _parse_int(value: str) -> int:
 
 def _safe_filename(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", value).strip("_") or "unnamed"
-

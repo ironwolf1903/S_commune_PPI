@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -23,11 +22,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 import pandas as pd
 
-EMBEDDINGS_DIR = Path(__file__).resolve().parents[1]
-if str(EMBEDDINGS_DIR) not in sys.path:
-    sys.path.insert(0, str(EMBEDDINGS_DIR))
-
-from S_commune_PPI.scripts.embeddings.analysis.analysis_common import (  # noqa: E402
+from scripts.embeddings.analysis.analysis_common import (
     AnalysisData,
     ConfigError,
     InputDataset,
@@ -198,6 +193,20 @@ def _category_colors(categories: Sequence[str]) -> dict[str, Any]:
     return {name: colormap(index) for index, name in enumerate(unique)}
 
 
+def add_text(axis: Any, coordinates: Sequence[float], text: str, **kwargs: Any) -> Any:
+    """Add text using the dimensionality encoded by its coordinates.
+
+    Keeping this dispatch independent of the Matplotlib axis class makes it
+    usable for projected centroids, references, and other annotations without
+    allowing their 2D and 3D call signatures to diverge.
+    """
+    if len(coordinates) == 3:
+        return axis.text(coordinates[0], coordinates[1], coordinates[2], text, **kwargs)
+    if len(coordinates) == 2:
+        return axis.text(coordinates[0], coordinates[1], text, **kwargs)
+    raise ValueError("Text coordinates must have exactly two or three dimensions")
+
+
 def render_projection(coordinates: np.ndarray, categories: Sequence[str],
                       roles: Sequence[str], stem: Path, formats: Sequence[str],
                       title: str, axis_prefix: str, certainty: np.ndarray | None = None) -> None:
@@ -257,8 +266,12 @@ def render_projection(coordinates: np.ndarray, categories: Sequence[str],
             bbox_to_anchor=(1.02, 1), loc="upper left", frameon=False,
         )
     elif unique_legend:
-        axis.text(
-            1.01, 0.99, f"{len(unique_legend)} categories; see TSV assignments",
+        annotation_coordinates = (
+            (1.01, 0.99, 0.0) if coordinates.shape[1] == 3 else (1.01, 0.99)
+        )
+        add_text(
+            axis, annotation_coordinates,
+            f"{len(unique_legend)} categories; see TSV assignments",
             transform=axis.transAxes, ha="left", va="top", fontsize=8,
         )
     figure.tight_layout()
@@ -320,7 +333,9 @@ def _certainty_values(assignments: pd.DataFrame) -> np.ndarray | None:
     """Return fuzzy margin when present, then maximum membership as fallback."""
     for column in ("membership_margin", "max_membership"):
         if column in assignments:
-            values = pd.to_numeric(assignments[column], errors="coerce").to_numpy()
+            values = pd.to_numeric(assignments[column], errors="coerce").to_numpy(
+                dtype=float, copy=True,
+            )
             outgroups = assignments["role"].to_numpy() == "outgroup"
             values[outgroups] = 1.0
             if np.isfinite(values).any():

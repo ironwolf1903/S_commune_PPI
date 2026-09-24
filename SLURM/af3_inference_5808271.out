@@ -1,0 +1,2 @@
+2026-09-24 16:30:58,534 INFO host=lrz-dgx-a100-002 slurm_job_id=5808271 gpu=0
+ERROR: manifest /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/manifests/data_pipeline_manifest.tsv is missing columns: sequence_sha256

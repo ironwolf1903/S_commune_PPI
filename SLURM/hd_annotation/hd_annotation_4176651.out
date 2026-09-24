@@ -1,0 +1,69 @@
+Date: 2026-09-18T10:13:07+02:00
+Host: hlegr1409n04
+Slurm job ID: 4176651
+Slurm CPUs: 10
+Project root: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI
+Config: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/configs/hd_annotation/hd_annotation_hpc.yaml
+Environment: ScPPIenv
+Python executable: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/python
+Python version: Python 3.12.12
+hmmsearch on PATH: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/hmmsearch
+MobiDB-lite executable: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/mobidb_lite
+DeepLoc2 executable: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/deeploc2
+2026-09-18 10:13:09,818 INFO scripts.hd_annotation.cli: HMM: pfam_homeodomain
+Profile: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/Homeodomain_PF00046.hmm
+Groups: AaHD2, AbHD1, AbHD2
+Internal threshold: cut_ga
+Post-filter: domain_evalue <= 1e-05
+2026-09-18 10:13:09,820 WARNING scripts.hd_annotation.cli: HMM pfam_homeodomain uses two sequential filters (not merged): HMMER internal cut_ga, then pipeline domain_evalue <= 1e-05
+2026-09-18 10:13:09,820 INFO scripts.hd_annotation.cli: HMM: kn_homeodomain
+Profile: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/KN_Homeodomain_PF05920.hmm
+Groups: AbHD1, AbHD2
+Internal threshold: cut_ga
+Post-filter: domain_evalue <= 1e-05
+2026-09-18 10:13:09,820 WARNING scripts.hd_annotation.cli: HMM kn_homeodomain uses two sequential filters (not merged): HMMER internal cut_ga, then pipeline domain_evalue <= 1e-05
+2026-09-18 10:13:09,820 INFO scripts.hd_annotation.cli: HMM: hox
+Profile: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/SMART_HOX.hmm
+Groups: AbHD1, AbHD2
+Internal threshold: default
+Post-filter: domain_evalue <= 1e-05
+2026-09-18 10:13:09,820 INFO scripts.hd_annotation.cli: HMM: deg_homeodomain
+Profile: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/deg_hd1.hmm
+Groups: AaHD1
+Internal threshold: default
+Post-filter: domain_evalue <= 1e-05
+2026-09-18 10:13:09,835 INFO scripts.hd_annotation.cli: Reading FASTA inputs
+2026-09-18 10:13:10,158 INFO scripts.hd_annotation.fasta: Read 14 proteins from /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Schizophyllum_commune/matAa/mat_Aa_reference.faa
+2026-09-18 10:13:10,159 INFO scripts.hd_annotation.fasta: Read 14 proteins from /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Schizophyllum_commune/matAb/mat_Ab_reference.faa
+2026-09-18 10:13:10,160 INFO scripts.hd_annotation.cli: Loaded 28 proteins across 2 inputs
+2026-09-18 10:13:10,170 INFO scripts.hd_annotation.hmmer: Running HMMER: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/hmmsearch --domtblout /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Aa_ref__AaHD1__deg_homeodomain.domtblout --cpu 10 /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/deg_hd1.hmm /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/groups/mat_Aa_ref__AaHD1.fasta
+2026-09-18 10:13:10,241 INFO scripts.hd_annotation.hmmer: Parsed 9 passing HMMER hits from /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Aa_ref__AaHD1__deg_homeodomain.domtblout
+2026-09-18 10:13:10,250 INFO scripts.hd_annotation.hmmer: Running HMMER: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/hmmsearch --domtblout /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Aa_ref__AaHD2__pfam_homeodomain.domtblout --cut_ga --cpu 10 /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/Homeodomain_PF00046.hmm /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/groups/mat_Aa_ref__AaHD2.fasta
+2026-09-18 10:13:10,303 INFO scripts.hd_annotation.hmmer: Parsed 8 passing HMMER hits from /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Aa_ref__AaHD2__pfam_homeodomain.domtblout
+2026-09-18 10:13:10,349 INFO scripts.hd_annotation.hmmer: Running HMMER: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/hmmsearch --domtblout /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Ab_ref__AbHD1__pfam_homeodomain.domtblout --cut_ga --cpu 10 /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/Homeodomain_PF00046.hmm /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/groups/mat_Ab_ref__AbHD1.fasta
+2026-09-18 10:13:10,392 INFO scripts.hd_annotation.hmmer: Parsed 0 passing HMMER hits from /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Ab_ref__AbHD1__pfam_homeodomain.domtblout
+2026-09-18 10:13:10,395 INFO scripts.hd_annotation.hmmer: Running HMMER: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/hmmsearch --domtblout /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Ab_ref__AbHD1__kn_homeodomain.domtblout --cut_ga --cpu 10 /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/KN_Homeodomain_PF05920.hmm /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/groups/mat_Ab_ref__AbHD1.fasta
+2026-09-18 10:13:10,429 INFO scripts.hd_annotation.hmmer: Parsed 8 passing HMMER hits from /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Ab_ref__AbHD1__kn_homeodomain.domtblout
+2026-09-18 10:13:10,431 INFO scripts.hd_annotation.hmmer: Running HMMER: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/hmmsearch --domtblout /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Ab_ref__AbHD1__hox.domtblout --cpu 10 /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/SMART_HOX.hmm /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/groups/mat_Ab_ref__AbHD1.fasta
+2026-09-18 10:13:10,474 INFO scripts.hd_annotation.hmmer: Parsed 8 passing HMMER hits from /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Ab_ref__AbHD1__hox.domtblout
+2026-09-18 10:13:10,481 INFO scripts.hd_annotation.hmmer: Running HMMER: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/hmmsearch --domtblout /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Ab_ref__AbHD2__pfam_homeodomain.domtblout --cut_ga --cpu 10 /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/Homeodomain_PF00046.hmm /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/groups/mat_Ab_ref__AbHD2.fasta
+2026-09-18 10:13:10,523 INFO scripts.hd_annotation.hmmer: Parsed 6 passing HMMER hits from /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Ab_ref__AbHD2__pfam_homeodomain.domtblout
+2026-09-18 10:13:10,526 INFO scripts.hd_annotation.hmmer: Running HMMER: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/hmmsearch --domtblout /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Ab_ref__AbHD2__kn_homeodomain.domtblout --cut_ga --cpu 10 /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/KN_Homeodomain_PF05920.hmm /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/groups/mat_Ab_ref__AbHD2.fasta
+2026-09-18 10:13:10,577 INFO scripts.hd_annotation.hmmer: Parsed 6 passing HMMER hits from /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Ab_ref__AbHD2__kn_homeodomain.domtblout
+2026-09-18 10:13:10,580 INFO scripts.hd_annotation.hmmer: Running HMMER: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/hmmsearch --domtblout /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Ab_ref__AbHD2__hox.domtblout --cpu 10 /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/SMART_HOX.hmm /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/groups/mat_Ab_ref__AbHD2.fasta
+2026-09-18 10:13:10,625 INFO scripts.hd_annotation.hmmer: Parsed 6 passing HMMER hits from /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/hmmer/searches/mat_Ab_ref__AbHD2__hox.domtblout
+2026-09-18 10:13:10,637 INFO scripts.hd_annotation.cli: MobiDB-lite stage: enabled
+2026-09-18 10:13:10,642 INFO scripts.hd_annotation.mobidb_lite: Reusing existing MobiDB-lite output file: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/mobidb_lite/mobidb_lite_predictions.mjson
+2026-09-18 10:13:10,654 INFO scripts.hd_annotation.mobidb_lite: Parsed 28 MobiDB-lite records and matched 28 configured proteins from /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/intermediate/mobidb_lite/mobidb_lite_predictions.mjson
+2026-09-18 10:13:10,654 INFO scripts.hd_annotation.cli: DeepLoc stage: disabled
+2026-09-18 10:13:10,664 INFO scripts.hd_annotation.cli: Writing annotation and QC tables
+2026-09-18 10:13:10,745 WARNING scripts.hd_annotation.cli: QC low_hmm_coverage: 1
+2026-09-18 10:13:10,745 WARNING scripts.hd_annotation.cli: QC multiple_biological_hd_candidates: 3
+2026-09-18 10:13:10,745 WARNING scripts.hd_annotation.cli: QC multiple_hmms_support_same_hd: 14
+2026-09-18 10:13:10,745 WARNING scripts.hd_annotation.cli: QC unusually_long_hd_alignment: 3
+2026-09-18 10:13:10,745 WARNING scripts.hd_annotation.cli: QC unusually_short_hd_alignment: 9
+2026-09-18 10:13:10,745 INFO scripts.hd_annotation.cli: Writing AlphaFold 3 construct and QC FASTAs
+2026-09-18 10:13:10,765 INFO scripts.hd_annotation.cli: Creating optional headless plots
+2026-09-18 10:13:17,959 INFO scripts.hd_annotation.cli: Wrote 12 plot files
+2026-09-18 10:13:17,959 INFO scripts.hd_annotation.cli: Pipeline complete: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation
+HD annotation pipeline completed successfully.

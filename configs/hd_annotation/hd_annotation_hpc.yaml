@@ -1,0 +1,274 @@
+# Complete HPC configuration for the Schizophyllum commune HD annotation
+# pipeline. Paths that are not absolute are resolved below `content_root`.
+paths:
+  # Repository root used to resolve every relative input, HMM, and output path.
+  content_root: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI
+
+# One or more protein FASTAs. `name` is written to result tables and separates
+# duplicate protein IDs from different inputs; `fasta` is a protein FASTA path.
+inputs:
+  - name: mat_Aa_ref
+    fasta: data/sequences/reference/Schizophyllum_commune/matAa/mat_Aa_reference.faa
+#  - name: mat_Aa_pred
+#    fasta: data/sequences/predicted/Schizophyllum_commune/matAa/mat_Aa.renamed.faa
+  - name: mat_Ab_ref
+    fasta: data/sequences/reference/Schizophyllum_commune/matAb/mat_Ab_reference.faa
+#  - name: mat_Ab_pred
+#    fasta: data/sequences/predicted/Schizophyllum_commune/matAb/mat_Ab.renamed.faa
+# Authoritative HMM profile definitions. Threshold policy is per profile.
+hmms:
+  pfam_homeodomain:
+    # HMM profile file.
+    path: hmmer/hmms/component/Homeodomain/Homeodomain_PF00046.hmm
+    # Human-readable model source retained in annotation/QC tables.
+    source: PFAM
+    # Plot color for hits from this profile; used only when plots are enabled.
+    color: "#4C78A8"
+    # Optional header HD classes expected for descriptive disagreement QC.
+    # This never changes the header-derived AaHD1/AaHD2/AbHD1/AbHD2 group.
+    expected_hd_types: [HD1, HD2]
+
+    # HMMER-INTERNAL thresholding, applied by hmmsearch itself.
+    # Allowed modes (default: default):
+    #   default -> add no curated cutoff flag; use normal HMMER reporting
+    #   cut_ga  -> add --cut_ga (curator-defined gathering threshold)
+    #   cut_tc  -> add --cut_tc (trusted cutoff)
+    #   cut_nc  -> add --cut_nc (noise cutoff)
+    # cut_ga/cut_tc/cut_nc require matching GA/TC/NC metadata in every model
+    # in this HMM file. The pipeline checks this before launching hmmsearch.
+    internal_threshold:
+      mode: cut_ga
+
+    # PIPELINE POST-FILTER, applied only after Python parses domtblout.
+    # Allowed modes (default: none):
+    #   none              -> accept every domain reported in domtblout
+    #   domain_evalue     -> require independent domain E-value <= value
+    #   domain_bitscore   -> require domain bit score >= value (bits)
+    #   sequence_evalue   -> require full-sequence E-value <= value
+    #   sequence_bitscore -> require full-sequence bit score >= value (bits)
+    # `value` is forbidden for none and required for all other modes.
+    # Recommended here: none, because HMMER already applies PFAM's GA cutoff.
+    post_filter:
+      mode: domain_evalue
+      value: 1.0e-5
+  
+  kn_homeodomain:
+    # Custom/KN HMM profile file.
+    path: hmmer/hmms/component/Homeodomain/KN_Homeodomain_PF05920.hmm
+    
+    source: PFAM
+    # Plot color for hits from this profile; used only when plots are enabled.
+    color: "#4C78A8"
+    # Optional header HD classes expected for descriptive disagreement QC.
+    # This never changes the header-derived AaHD1/AaHD2/AbHD1/AbHD2 group.
+    expected_hd_types: [HD1, HD2]
+
+    # HMMER-INTERNAL thresholding, applied by hmmsearch itself.
+    # Allowed modes (default: default):
+    #   default -> add no curated cutoff flag; use normal HMMER reporting
+    #   cut_ga  -> add --cut_ga (curator-defined gathering threshold)
+    #   cut_tc  -> add --cut_tc (trusted cutoff)
+    #   cut_nc  -> add --cut_nc (noise cutoff)
+    # cut_ga/cut_tc/cut_nc require matching GA/TC/NC metadata in every model
+    # in this HMM file. The pipeline checks this before launching hmmsearch.
+    internal_threshold:
+      mode: cut_ga
+
+    # PIPELINE POST-FILTER, applied only after Python parses domtblout.
+    # Allowed modes (default: none):
+    #   none              -> accept every domain reported in domtblout
+    #   domain_evalue     -> require independent domain E-value <= value
+    #   domain_bitscore   -> require domain bit score >= value (bits)
+    #   sequence_evalue   -> require full-sequence E-value <= value
+    #   sequence_bitscore -> require full-sequence bit score >= value (bits)
+    # `value` is forbidden for none and required for all other modes.
+    # Recommended here: none, because HMMER already applies PFAM's GA cutoff.
+    post_filter:
+      mode: domain_evalue
+      value: 1.0e-5
+  
+  hox:
+    path: hmmer/hmms/component/Homeodomain/SMART_HOX.hmm
+  
+    source: SMART
+    # Plot color for hits from this profile; used only when plots are enabled.
+    color: "#F0F64A"
+    # Optional header HD classes expected for descriptive disagreement QC.
+    # This never changes the header-derived AaHD1/AaHD2/AbHD1/AbHD2 group.
+    expected_hd_types: [HD1, HD2]
+
+    # HMMER-INTERNAL thresholding, applied by hmmsearch itself.
+    # Allowed modes (default: default):
+    #   default -> add no curated cutoff flag; use normal HMMER reporting
+    #   cut_ga  -> add --cut_ga (curator-defined gathering threshold)
+    #   cut_tc  -> add --cut_tc (trusted cutoff)
+    #   cut_nc  -> add --cut_nc (noise cutoff)
+    # cut_ga/cut_tc/cut_nc require matching GA/TC/NC metadata in every model
+    # in this HMM file. The pipeline checks this before launching hmmsearch.
+    internal_threshold:
+      mode: default
+
+    # PIPELINE POST-FILTER, applied only after Python parses domtblout.
+    # Allowed modes (default: none):
+    #   none              -> accept every domain reported in domtblout
+    #   domain_evalue     -> require independent domain E-value <= value
+    #   domain_bitscore   -> require domain bit score >= value (bits)
+    #   sequence_evalue   -> require full-sequence E-value <= value
+    #   sequence_bitscore -> require full-sequence bit score >= value (bits)
+    # `value` is forbidden for none and required for all other modes.
+    # Recommended here: none, because HMMER already applies PFAM's GA cutoff.
+    post_filter:
+      mode: domain_evalue
+      value: 1.0e-5
+
+  deg_homeodomain:
+    # Custom/KN HMM profile file.
+    path: hmmer/hmms/component/Homeodomain/deg_hd1.hmm
+    # Source label retained in tables.
+    source: CUSTOM
+    # Plot color, used only when plotting is enabled.
+    color: "#F28E2B"
+    # Used only for descriptive mismatch QC; never reclassifies a header.
+    expected_hd_types: [HD1]
+
+    # This example treats KN as a custom profile and adds no curated HMMER
+    # cutoff flag. Valid modes are default, cut_ga, cut_tc, and cut_nc.
+    internal_threshold:
+      mode: default
+
+    # After parsing domtblout, accept domains with independent domain E-value
+    # <= 1e-5. This is separate from HMMER's own reporting behavior.
+    post_filter:
+      mode: domain_evalue
+      value: 1.0e-5
+
+# Route header-derived analysis groups to named HMM definitions above. Each
+# list may contain one or many IDs; paths/settings are never duplicated here.
+hmm_routing:
+  AaHD1: [deg_homeodomain]
+  AaHD2: [pfam_homeodomain]
+  AbHD1: [pfam_homeodomain,kn_homeodomain,hox]
+  AbHD2: [pfam_homeodomain,kn_homeodomain,hox]
+
+# True global hmmsearch execution settings only. No significance threshold is
+# global: those policies belong to each profile under `hmms`.
+hmmer:
+  # Executable name or absolute path (global). Default: hmmsearch. This cluster
+  # keeps HMMER in its existing dedicated environment, so use that binary
+  # directly while the Python pipeline remains in $ScPPIenv.
+  executable: hmmsearch
+  # Worker threads per hmmsearch process (global). Positive integer or null.
+  # null/omitted uses SLURM_CPUS_PER_TASK when available; searches run serially,
+  # so this does not oversubscribe the allocation.
+  cpus: null
+  # Reuse a newer domtblout only when its saved command exactly matches.
+  # Recommended on HPC: true, to avoid repeating unchanged searches.
+  reuse_existing: false
+
+# Biological candidate construction after all per-HMM post-filters.
+hd_candidates:
+  # Minimum alignment overlap divided by the shorter alignment length needed
+  # to cluster two profile hits (fraction from >0 to 1; default: 0.5).
+  overlap_fraction: 0.5
+
+mobidb_lite:
+  # Run MobiDB-lite consensus disorder annotation (default: false).
+  enabled: true
+  # Executable name or absolute path.
+  executable: mobidb_lite
+  # Reuse a result newer than the combined FASTA (recommended: true).
+  reuse_existing: true
+  # Optional precomputed MobiDB-lite mobidb JSON-lines file; null runs locally.
+  output_file: null
+  # Worker threads; null/omitted uses SLURM_CPUS_PER_TASK, then 4 if not under Slurm.
+  threads: null
+  # Pass --force to MobiDB-lite (default: true).
+  force: true
+  # Residues from an HD boundary tolerated when calculating terminal disorder
+  # compartment summaries (residues; non-negative; default: 5).
+  terminal_idr_tolerance: 5
+  # Additional MobiDB-lite tokens. `--extra` retains component annotations;
+  # AF3 clipping still uses only prediction-disorder-mobidb_lite consensus.
+  extra_args: ["--extra"]
+
+deeploc:
+  # Run DeepLoc2 sequence-level prediction (default: false).
+  enabled: true
+  # DeepLoc2 executable name or absolute path.
+  executable: deeploc2
+  # DeepLoc2 model preset; valid values depend on the installed DeepLoc2 build.
+  model: Fast
+  # Inference device understood by DeepLoc2; `cpu` is safe for this Slurm script.
+  device: cuda
+  # Reuse a newer table-only result (recommended: true).
+  reuse_existing: true
+  # Optional precomputed DeepLoc2 CSV/TSV; null runs DeepLoc2 locally.
+  output_file: null
+
+cnls_mapper:
+  # Enable cNLS Mapper retrieval/parsing. Keep false on offline compute nodes;
+  # set true with precomputed_html_dir to consume an offline result set.
+  enabled: true
+  # Service base URL; used only when enabled and cached/precomputed HTML is absent.
+  base_url: "https://nls-mapper.iab.keio.ac.jp/cgi-bin"
+  # Service endpoint relative to base_url.
+  endpoint: "NLS_Mapper_y.cgi"
+  # cNLS Mapper score cutoff sent to the service (service-defined score units).
+  cut_off: "5.0"
+  # Sequence region option sent to cNLS Mapper.
+  linker: "Entire region"
+  # Delay between network requests (seconds; default: 8).
+  request_delay_seconds: 2
+  # Per-request timeout (seconds; default: 60).
+  timeout_seconds: 60
+  # Retry count for transient request failures (positive integer; default: 3).
+  max_retries: 3
+  # Reuse deterministic cached HTML files (recommended: true).
+  reuse_existing: true
+  # Optional directory of CNLS_000001.html-style precomputed files; null permits
+  # cached/network operation according to the settings above.
+  precomputed_html_dir: null
+
+output:
+  # Result root. Relative values resolve under paths.content_root.
+  outdir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation
+
+qc:
+  # Selected alignment shorter than this is flagged (residues; default: 45).
+  unusually_short_hd: 45
+  # Selected alignment longer than this is flagged (residues; default: 90).
+  unusually_long_hd: 70
+  # N-terminal region shorter than this is flagged but never rejected (residues; default: 5).
+  unusually_short_n_terminal: 10
+  # Selected aligned-HMM/model-length coverage below this is flagged (fraction; default: 0.5).
+  low_hmm_coverage: 0.4
+  # Envelope length minus alignment length above this is flagged (residues; default: 25).
+  envelope_minus_alignment: 25
+
+plots:
+  # Create grouped sequence and aggregate QC plots (default: false).
+  enabled: true
+  # Raster resolution for PNG output (dots per inch; default: 300).
+  dpi: 300
+  # Protein rows in each grouped sequence figure (positive integer; default: 35).
+  batch_size: 20
+  # Output formats; allowed values: png, pdf, svg.
+  formats: [png]
+  # Sequence-row label style used by the plotting module (recommended: compact).
+  label_mode: compact
+  # Maximum displayed identifier length before shortening (characters; default: 45).
+  max_label_length: 45
+  # Feature colors used only when plotting is enabled.
+  colors:
+    protein_line: "#444444"
+    disorder_region: "#E15759"
+    homeodomain: "#4C78A8"
+    monopartite_nls: "#D55E00"
+    bipartite_nls: "#CC79A7"
+    clip_position: "#000000"
+  # Independently hide/show supported row annotations when plotting is enabled.
+  show:
+    boundaries: true
+    disorder_regions: true
+    classical_nls_regions: true
+    clip_position: true

@@ -1,0 +1,13 @@
+Date: 2026-09-04T08:49:38+02:00
+Host: hlegr1409n04
+Slurm job ID: 4160955
+Slurm CPUs: 10
+Project root: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI
+Config: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/configs/hd_annotation/hd_annotation_hpc.yaml
+Environment: ScPPIenv
+Python executable: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/python
+Python version: Python 3.12.12
+hmmsearch on PATH: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/hmmsearch
+MobiDB-lite executable: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/mobidb_lite
+DeepLoc2 executable: /dss/dsshome1/04/ra28fib/miniconda3/envs/ScPPIenv/bin/deeploc2
+2026-09-04 08:49:38,901 ERROR scripts.hd_annotation.cli: HMM `hox` requests internal_threshold.mode `cut_ga`, but the profile in /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/SMART_HOX.hmm lacks GA cutoff metadata required by hmmsearch --cut_ga.

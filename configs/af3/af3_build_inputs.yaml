@@ -1,0 +1,23 @@
+inputs:
+  fastas:
+    - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/fasta/af3_structured_regions.fasta
+
+paths:
+  input_json_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/input/json
+  manifest_path: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/manifests/build_inputs_manifest.tsv
+
+alphafold3:
+  input_version: 4
+  model_seeds:
+    - 1
+
+execution:
+  resume: true
+  overwrite_existing: false
+
+validation:
+  fail_on_duplicate_ids: true
+  fail_on_invalid_amino_acids: true
+
+logging:
+  level: INFO

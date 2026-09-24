@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import shlex
+import shutil
 import sys
 from collections import defaultdict
 from dataclasses import asdict
@@ -75,7 +76,7 @@ from hd_gene_prediction.common.paths import (  # noqa: E402
 
 LOGGER = logging.getLogger("hd_gene_prediction.01_miniprot")
 STAGE_NAME = "01_miniprot"
-STAGE_VERSION = "2.0"
+STAGE_VERSION = "3.1"
 ALIGNMENT_COLUMNS = (
     "alignment_id",
     "work_unit_id",
@@ -109,6 +110,11 @@ ALIGNMENT_COLUMNS = (
     "raw_line",
     "filter_status",
     "rejection_reasons",
+)
+CLEANUP_AUDIT_COLUMNS = (
+    "sample", "sublocus", "contig", "processing_status",
+    "n_raw_miniprot_hits", "n_passing_miniprot_hits",
+    "cleanup_enabled", "final_action",
 )
 
 
@@ -869,6 +875,10 @@ def relevant_config_hash(config: dict[str, Any]) -> str:
                 "alignment_evidence_score",
                 DEFAULT_CONFIG["alignment_evidence_score"],
             ),
+            "cleanup_no_hit_contigs": config.get(
+                "cleanup_no_hit_contigs",
+                DEFAULT_CONFIG["cleanup_no_hit_contigs"],
+            ),
             "miniprot_version": config.get("_resolved_miniprot_version"),
         }
     )
@@ -891,6 +901,120 @@ def work_unit_paths(work_unit: WorkUnit) -> dict[str, Path]:
         "table": work_unit.work_dir / "alignments.tsv",
         "index": work_unit.work_dir / "record.mpi",
     }
+
+
+def cleanup_unsupported_contigs(
+    results: Sequence[WorkUnitResult],
+    pipeline_paths: PipelinePaths,
+    enabled: bool,
+) -> Path:
+    """Optionally delete complete successful contig trees without passing hits.
+
+    ``completed`` and ``no_hit`` are successful Stage-01 processing states;
+    the latter means no alignment survived filtering. With cleanup enabled, a
+    successful zero-pass work unit loses its complete canonical contig root,
+    including its manifest and any generated child stage data. Failed,
+    interrupted, incomplete, or otherwise non-successful states are retained.
+
+    Args:
+        results: Fully parsed and filtered work-unit results.
+        pipeline_paths: Canonical sample-centric pipeline paths.
+        enabled: Whether unsupported successful work units should be cleaned.
+
+    Returns:
+        Path to the global per-record cleanup audit TSV.
+
+    Raises:
+        ValueError: If a work unit does not point at its canonical Stage-01
+            directory.
+        RuntimeError: If the final cleanup filesystem invariant is violated.
+        OSError: If owned trees cannot be deleted or audit state cannot be
+            written.
+    """
+    rows: list[dict[str, Any]] = []
+    for result in sorted(
+        results,
+        key=lambda item: (
+            item.work_unit.record.sample,
+            item.work_unit.record.locus,
+            item.work_unit.record.original_id,
+            item.work_unit.work_unit_id,
+        ),
+    ):
+        unit = result.work_unit
+        record = unit.record
+        expected_paths = pipeline_paths.contig(
+            record.sample, record.locus, record.contig_key
+        )
+        expected_dir = expected_paths.miniprot_dir
+        contig_root = unit.work_dir.parent
+        expected_root = expected_paths.contig_root
+        if (
+            unit.work_dir.resolve() != expected_dir.resolve()
+            or contig_root.resolve() != expected_root.resolve()
+            or contig_root.parent.resolve()
+            != expected_paths.locus_root.resolve()
+        ):
+            raise ValueError(
+                "Refusing cleanup outside canonical per-contig output tree: "
+                f"work_dir={unit.work_dir}, contig_root={contig_root}, "
+                f"expected_root={expected_root}"
+            )
+
+        passing = result.passing_count
+        raw = len(result.alignments)
+        successful = result.status in {"completed", "no_hit"}
+        should_delete = enabled and successful and passing == 0
+        if not successful:
+            final_action = "retained_error"
+        elif passing > 0:
+            final_action = "retained_passing_hits"
+        elif not enabled:
+            final_action = "retained_cleanup_disabled"
+        else:
+            final_action = "deleted_success_zero_passing_hits"
+
+        if should_delete and contig_root.exists():
+            # The exact canonical root is derived from the current work unit;
+            # recursive removal intentionally includes contig_manifest.json
+            # and every generated child directory.
+            shutil.rmtree(contig_root)
+
+        rows.append({
+            "sample": record.sample,
+            "sublocus": record.locus,
+            "contig": record.original_id,
+            "processing_status": result.status,
+            "n_raw_miniprot_hits": raw,
+            "n_passing_miniprot_hits": passing,
+            "cleanup_enabled": str(enabled).lower(),
+            "final_action": final_action,
+        })
+        LOGGER.info(
+            "Contig cleanup sample=%s locus=%s contig=%s raw=%d passing=%d "
+            "status=%s",
+            record.sample, record.locus, record.original_id, raw, passing,
+            final_action,
+        )
+
+    if enabled:
+        for result in results:
+            successful = result.status in {"completed", "no_hit"}
+            contig_root = result.work_unit.work_dir.parent
+            if successful and result.passing_count == 0 and contig_root.exists():
+                raise RuntimeError(
+                    "Stage-01 cleanup invariant violated: successful zero-pass "
+                    f"contig root still exists: {contig_root}"
+                )
+            if successful and result.passing_count > 0 and not contig_root.is_dir():
+                raise RuntimeError(
+                    "Stage-01 cleanup invariant violated: supported contig root "
+                    f"is missing: {contig_root}"
+                )
+
+    audit_path = pipeline_paths.summaries / "contig_cleanup.tsv"
+    atomic_write_tsv(audit_path, CLEANUP_AUDIT_COLUMNS, rows)
+    return audit_path
 
 
 def resume_status_valid(
@@ -1316,6 +1440,11 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
                 )
             )
     results.sort(key=lambda result: result.work_unit.work_unit_id)
+    cleanup_audit = cleanup_unsupported_contigs(
+        results,
+        paths,
+        config["cleanup_no_hit_contigs"]["enabled"],
+    )
     query_fasta.unlink(missing_ok=True)
     hash_inputs = config["provenance"]["hash_inputs"]
     hash_outputs = config["provenance"]["hash_outputs"]
@@ -1355,6 +1484,14 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
         "raw_alignments": sum(len(item.alignments) for item in results),
         "passing_alignments": sum(item.passing_count for item in results),
         "rejected_alignments": sum(item.rejected_count for item in results),
+        "supported_contigs": len({
+            (
+                item.work_unit.record.sample,
+                item.work_unit.record.locus,
+                item.work_unit.record.original_id,
+            )
+            for item in results if item.passing_count > 0
+        }),
     }
     repository_root = SCRIPT_PATH.parents[3]
     manifest = {
@@ -1379,7 +1516,9 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
         "inputs": {"fasta_files": input_provenance, "query_fastas": query_provenance},
         "outputs": {
             "root": str(pipeline_root),
-            "required_files": [],
+            "required_files": [asdict(file_provenance(
+                cleanup_audit, pipeline_root, hash_outputs
+            ))],
         },
         "summary": summary,
         "work_unit_count": len(work_units),

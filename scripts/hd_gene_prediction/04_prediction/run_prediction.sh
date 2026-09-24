@@ -3,11 +3,11 @@
 #SBATCH -J hd_predict
 #SBATCH --clusters=biohpc_gen
 #SBATCH --partition=biohpc_gen_normal
-#SBATCH --cpus-per-task=16
+#SBATCH --cpus-per-task=20
 #SBATCH --mail-type=NONE
 #SBATCH --mem-per-cpu=4096M
 #SBATCH --time=10:00:00
-#SBATCH --output=SLURM_outs/hd_prediction_%j.out
+#SBATCH --output=SLURM/gene_prediction/prediction_%j.out
 
 set -euo pipefail
 
@@ -19,14 +19,14 @@ set -euo pipefail
 # are neither generated nor used.
 #
 # Submit with:
-#   sbatch src/hd_gene_prediction/04_prediction/run_prediction.sh
+#   sbatch scripts/hd_gene_prediction/04_prediction/run_prediction.sh
 
 if [[ $# -ne 0 ]]; then
     echo "run_prediction.sh accepts no arguments." >&2
     exit 2
 fi
 
-ENV_FILE="/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/src/configuration/env.sh"
+ENV_FILE="/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/scripts/configuration/env.sh"
 
 if [[ ! -f "${ENV_FILE}" ]]; then
     echo "Required environment file not found: ${ENV_FILE}" >&2
@@ -51,8 +51,8 @@ else
     exit 1
 fi
 
-CONFIG_PATH="${PROJECT_ROOT}/configs/hd_gene_prediction/prediction.yaml"
-PYTHON_SCRIPT="${PROJECT_ROOT}/src/hd_gene_prediction/04_prediction/run_prediction.py"
+CONFIG_PATH="${PROJECT_ROOT}/configs/hd_gene_prediction/stage_yamls/prediction.yaml"
+PYTHON_SCRIPT="${PROJECT_ROOT}/scripts/hd_gene_prediction/04_prediction/run_prediction.py"
 AUGUSTUS_EXECUTABLE="${CONDA_ROOT}/envs/${AUGUSTUS_ENV}/bin/augustus"
 HMMSEARCH_EXECUTABLE="${CONDA_ROOT}/envs/${HMMER_ENV}/bin/hmmsearch"
 

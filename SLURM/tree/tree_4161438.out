@@ -1,0 +1,53 @@
+Stage: tree
+Started: 2026-09-04T12:34:01+02:00
+Host: cm4r13c06s09
+Slurm job ID: 4161438
+Allocated CPUs: 20
+Conda environment: iqtree
+Python: /dss/dsshome1/04/ra28fib/miniconda3/envs/iqtree/bin/python
+Python 3.14.7
+MAFFT: /dss/dsshome1/04/ra28fib/miniconda3/envs/iqtree/bin/mafft
+v7.526 (2024/Apr/26)
+IQ-TREE: /dss/dsshome1/04/ra28fib/miniconda3/envs/iqtree/bin/iqtree
+IQ-TREE version 3.1.3 for Linux x86 64-bit built Jul 26 2026
+Developed by Bui Quang Minh, Thomas Wong, Nhan Ly-Trong, Huaiyan Ren
+Contributed by Lam-Tung Nguyen, Dominik Schrempf, Chris Bielow,
+Olga Chernomor, Michael Woodhams, Diep Thi Hoang, Heiko Schmidt
+
+Configuration: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/configs/tree/tree.yaml
+2026-09-04 12:34:01,412 INFO tree: MAFFT command: /dss/dsshome1/04/ra28fib/miniconda3/envs/iqtree/bin/mafft --auto /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/processed/trees/hd_tree.input.faa
+2026-09-04 12:34:08,033 INFO tree: IQ-TREE command: /dss/dsshome1/04/ra28fib/miniconda3/envs/iqtree/bin/iqtree3 -s /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/processed/trees/hd_tree.aligned.faa -m LG+F+R5 -B 1000 --alrt 1000 -T 20 --prefix /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/processed/trees/hd_tree
+2026-09-04 13:20:11,622 INFO tree: Tree completed: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/processed/trees/hd_tree.treefile
+{
+  "alignment_length": 2132,
+  "alignment_sequence_count": 933,
+  "alrt_replicates": 1000,
+  "bootstrap_replicates": 1000,
+  "duplicate_count": 0,
+  "duplicates": [],
+  "input_fasta_count": 6,
+  "input_fasta_paths": [
+    "/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Coprinopsis_cinerea/matAa/mat_Aa_references.faa",
+    "/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Coprinopsis_cinerea/matAb/mat_Ab_references.faa",
+    "/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/predicted/Schizophyllum_commune/matAa/mat_Aa.renamed.faa",
+    "/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/predicted/Schizophyllum_commune/matAb/mat_Ab.renamed.faa",
+    "/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Schizophyllum_commune/matAa/mat_Aa_reference.faa",
+    "/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Schizophyllum_commune/matAb/mat_Ab_reference.faa"
+  ],
+  "iqtree_command": "/dss/dsshome1/04/ra28fib/miniconda3/envs/iqtree/bin/iqtree3 -s /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/processed/trees/hd_tree.aligned.faa -m LG+F+R5 -B 1000 --alrt 1000 -T 20 --prefix /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/processed/trees/hd_tree",
+  "iqtree_executable_path": "/dss/dsshome1/04/ra28fib/miniconda3/envs/iqtree/bin/iqtree3",
+  "iqtree_model_setting": "LG+F+R5",
+  "iqtree_return_status": 0,
+  "iqtree_version": "IQ-TREE version 3.1.3 for Linux x86 64-bit built Jul 26 2026",
+  "mafft_command": "/dss/dsshome1/04/ra28fib/miniconda3/envs/iqtree/bin/mafft --auto /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/processed/trees/hd_tree.input.faa",
+  "mafft_executable_path": "/dss/dsshome1/04/ra28fib/miniconda3/envs/iqtree/bin/mafft",
+  "mafft_return_status": 0,
+  "mafft_version": "v7.526 (2024/Apr/26)",
+  "minimum_sequence_requirement": 3,
+  "primary_treefile_path": "/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/processed/trees/hd_tree.treefile",
+  "status": "completed",
+  "thread_count": 20,
+  "total_sequence_count": 933,
+  "unique_sequence_count": 933
+}
+Completed: 2026-09-04T13:20:11+02:00

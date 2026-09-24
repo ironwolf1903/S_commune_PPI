@@ -7,17 +7,17 @@
 #SBATCH --mail-type=NONE
 #SBATCH --mem-per-cpu=4096M
 #SBATCH --time=01:00:00
-#SBATCH --output=SLURM_outs/hd_candidates_%j.out
+#SBATCH --output=SLURM/gene_prediction/candidates_%j.out
 
 set -euo pipefail
 
 # Stage 02: build gene candidates and candidate neighborhoods.
 #
 # Submit directly with:
-#   sbatch src/hd_gene_prediction/02_candidates/run_candidates.sh
+#   sbatch scripts/hd_gene_prediction/02_candidates/run_candidates.sh
 #
 # This wrapper accepts no arguments and reads the fixed configuration
-# configs/hd_gene_prediction/candidates.yaml. A valid completed stage-01
+# configs/hd_gene_prediction/stage_yamls/candidates.yaml. A valid completed stage-01
 # manifest is mandatory. This stage creates no windows or FASTA subsequences.
 
 if [[ $# -ne 0 ]]; then
@@ -25,7 +25,7 @@ if [[ $# -ne 0 ]]; then
     exit 2
 fi
 
-ENV_FILE="/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/src/configuration/env.sh"
+ENV_FILE="/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/scripts/configuration/env.sh"
 
 if [[ ! -f "${ENV_FILE}" ]]; then
     echo "Required environment file not found: ${ENV_FILE}" >&2
@@ -47,8 +47,8 @@ else
     exit 1
 fi
 
-CONFIG_PATH="${PROJECT_ROOT}/configs/hd_gene_prediction/candidates.yaml"
-PYTHON_SCRIPT="${PROJECT_ROOT}/src/hd_gene_prediction/02_candidates/build_candidates.py"
+CONFIG_PATH="${PROJECT_ROOT}/configs/hd_gene_prediction/stage_yamls/candidates.yaml"
+PYTHON_SCRIPT="${PROJECT_ROOT}/scripts/hd_gene_prediction/02_candidates/build_candidates.py"
 
 if [[ ! -f "${CONFIG_PATH}" ]]; then
     echo "Configuration file not found: ${CONFIG_PATH}" >&2

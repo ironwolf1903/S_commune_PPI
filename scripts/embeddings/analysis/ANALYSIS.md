@@ -8,27 +8,68 @@ entrypoints:
 ```text
 scripts/embeddings/
 ├── generation/                 # existing ProtT5 generator
-├── analysis_common.py          # shared IO, labels, reductions, provenance
-├── clustering/clustering.py    # unsupervised structure and diagnostics
-├── plotting/plotting.py        # independent low-dimensional views
-└── analysis_environment.yml    # CPU analysis dependencies
+└── analysis/
+    ├── analysis_common.py      # library only: IO, labels, reductions, provenance
+    ├── clustering/
+    │   ├── clustering.py       # unsupervised structure and diagnostics
+    │   └── run_clustering.sh   # CPU Slurm wrapper
+    ├── plotting/
+    │   ├── plotting.py         # independent low-dimensional views
+    │   └── run_plotting.sh     # CPU Slurm wrapper
+    └── analysis_environment.yml
 ```
 
 Create the CPU environment and run each concern separately:
 
 ```bash
-conda env create -f scripts/embeddings/analysis_environment.yml
+conda env create -f scripts/embeddings/analysis/analysis_environment.yml
 conda activate embedding-analysis
 
-python scripts/embeddings/clustering/clustering.py \
+python -m scripts.embeddings.analysis.clustering.clustering \
   --config configs/embeddings/clustering.yaml
 
-python scripts/embeddings/plotting/plotting.py \
+python -m scripts.embeddings.analysis.plotting.plotting \
   --config configs/embeddings/plotting.yaml
 ```
 
 The plotting example names clustering outputs, so run clustering first or
 remove `clustering_results` to generate biological-label projections alone.
+
+## Workflow and Slurm jobs
+
+```text
+Stage-05 renamed FASTAs
+          |
+          v
+scripts/embeddings/generation/embed.py
+          |
+          v
+pooled per_protein_embeddings.h5 + metadata.tsv
+          |                              |
+          v                              v
+clustering.py                       plotting.py
+          |                              |
+          v                              v
+cluster TSVs, representatives,      coordinates and biological/
+distance matrices, heatmaps         cluster/baseline figures
+```
+
+Plotting operates directly on pooled embeddings. It does not require a
+clustering run; only optional cluster-colored plots consume configured
+clustering outputs.
+
+The two analysis jobs are CPU-only and use fixed YAML configurations:
+
+```bash
+sbatch scripts/embeddings/analysis/clustering/run_clustering.sh
+sbatch scripts/embeddings/analysis/plotting/run_plotting.sh
+```
+
+Both request 8 CPUs, 16 GiB, and two hours on `biohpc_gen_normal`. The wrappers
+activate `EMBEDDINGS_ANALYSIS_ENV` from `scripts/configuration/env.sh`, log job
+and environment details, and pass only `configs/embeddings/clustering.yaml` or
+`configs/embeddings/plotting.yaml` to the executable module. There is no Slurm
+wrapper for `analysis_common.py` because it is shared library code.
 
 ## Shared inputs and biological labels
 

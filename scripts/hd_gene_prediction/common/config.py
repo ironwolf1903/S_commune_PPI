@@ -25,13 +25,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "default_locus": None,
     },
     "pipeline": {"output_root": None},
-    "storage": {
-        "layout": "sample_centric",
-        "minimize_file_count": True,
-        "write_empty_placeholder_files": False,
-        "preserve_raw_external_outputs": False,
-        "compress_large_text_outputs": False,
-    },
     "miniprot": {
         "executable": "miniprot",
         "threads": 1,
@@ -62,6 +55,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         },
         "penalties": {"per_frameshift": 0.10, "per_stop": 0.30},
     },
+    # Storage-only cleanup. False keeps complete rejected/no-hit contig trees
+    # for debugging; it never makes those records eligible for Stage 02.
+    "cleanup_no_hit_contigs": {"enabled": False},
     "execution": {
         "total_cpus": None,
         "maximum_parallel_work_units": None,
@@ -164,8 +160,6 @@ def validate_config(config: dict[str, Any], config_path: Path) -> None:
         raise ConfigurationError("inputs.query_fastas must contain at least one path")
     if not config["pipeline"]["output_root"]:
         raise ConfigurationError("pipeline.output_root is required")
-    if config["storage"]["layout"] != "sample_centric":
-        raise ConfigurationError("storage.layout must be sample_centric")
     for index, value in enumerate(config["inputs"]["query_fastas"]):
         path = resolve_path(value, config_path)
         if not path.is_file():
@@ -194,6 +188,10 @@ def validate_config(config: dict[str, Any], config_path: Path) -> None:
         value = config["execution"][key]
         if value is not None and (isinstance(value, bool) or int(value) < 1):
             raise ConfigurationError(f"execution.{key} must be null or >= 1")
+    if not isinstance(config["cleanup_no_hit_contigs"]["enabled"], bool):
+        raise ConfigurationError(
+            "cleanup_no_hit_contigs.enabled must be true or false"
+        )
 
 
 def load_config(path: Path) -> dict[str, Any]:

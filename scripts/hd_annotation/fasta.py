@@ -84,14 +84,17 @@ def write_fasta(
     """Write FASTA records, preserving original headers exactly."""
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("w", encoding="utf-8") as handle:
-        for record in records:
-            sequence = sequence_getter(record) if sequence_getter else record.sequence
-            if sequence is None:
-                continue
-            handle.write(f">{record.header}\n")
-            for chunk in wrap(str(sequence), width=80):
-                handle.write(f"{chunk}\n")
+    lines: list[str] = []
+    for record in records:
+        sequence = sequence_getter(record) if sequence_getter else record.sequence
+        if sequence is None:
+            continue
+        lines.append(f">{record.header}\n")
+        lines.extend(f"{chunk}\n" for chunk in wrap(str(sequence), width=80))
+    content = "".join(lines)
+    if output_path.exists() and output_path.read_text(encoding="utf-8") == content:
+        return
+    output_path.write_text(content, encoding="utf-8")
 
 
 def write_combined_fasta(records: Iterable[ProteinRecord], output_path: Path) -> None:
@@ -143,6 +146,33 @@ def write_records_from_rows(
     write_fasta(selected_records, output_path)
 
 
+def write_clipped_records_from_rows(
+    rows: Iterable[dict[str, object]],
+    record_lookup: dict[tuple[str, str], ProteinRecord],
+    output_path: Path,
+) -> None:
+    """Write configured AF3 constructs with their original headers unchanged."""
+
+    records: list[ProteinRecord] = []
+    lengths: dict[tuple[str, str], int] = {}
+    for row in rows:
+        key = (str(row.get("input_name", "")), str(row.get("protein_id", "")))
+        record = record_lookup.get(key)
+        clipped_length = _safe_int(row.get("clipped_length"))
+        if record is None or clipped_length is None:
+            continue
+        records.append(record)
+        lengths[key] = max(0, min(clipped_length, record.length))
+
+    write_fasta(
+        records,
+        output_path,
+        sequence_getter=lambda record: record.sequence[
+            : lengths[(record.input_name, record.protein_id)]
+        ],
+    )
+
+
 def _safe_int(value: object) -> int | None:
     if value is None:
         return None
@@ -152,4 +182,3 @@ def _safe_int(value: object) -> int | None:
         return int(float(value))
     except (TypeError, ValueError):
         return None
-

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import csv
 import json
 import sys
 import tempfile
@@ -13,7 +14,7 @@ from unittest.mock import patch
 import yaml
 
 REPOSITORY = Path(__file__).parents[1]
-SRC = REPOSITORY / "src"
+SRC = REPOSITORY / "scripts"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
@@ -66,6 +67,88 @@ class MiniprotStageTests(unittest.TestCase):
         return WorkUnit(
             record.record_key, record, work_dir, work_dir / ".input_record.fasta"
         )
+
+    def make_cleanup_result(
+        self,
+        identifier: str,
+        filter_statuses: tuple[str, ...],
+        result_status: str | None = None,
+    ) -> WorkUnitResult:
+        """Create one persisted Stage-01 result for cleanup tests.
+
+        Args:
+            identifier: Unique FASTA record identifier.
+            filter_statuses: Parsed alignment filter statuses.
+            result_status: Optional explicit work-unit status.
+
+        Returns:
+            Result whose owned directory and compact manifest exist on disk.
+        """
+        source = self.root / f"{identifier}.fasta"
+        source.write_text(
+            f">{identifier} sample=S locus=mat_Aa\nACGTACGT\n",
+            encoding="utf-8",
+        )
+        record = parse_fasta_records(source)[0]
+        pipeline_root = self.root / "hd_gene_prediction"
+        paths = STAGE.PipelinePaths(pipeline_root).contig(
+            record.sample, record.locus, record.record_key
+        )
+        work_dir = paths.miniprot_dir
+        work_dir.mkdir(parents=True)
+        for name in ("miniprot.gff", "miniprot.log", "alignments.tsv"):
+            (work_dir / name).write_text(f"owned {name}\n", encoding="utf-8")
+        # A later-stage sentinel proves cleanup is restricted to Stage 01.
+        paths.candidates_dir.mkdir()
+        (paths.candidates_dir / "preserve.tsv").write_text(
+            "later stage\n", encoding="utf-8"
+        )
+        unit = WorkUnit(
+            record.record_key, record, work_dir,
+            work_dir / ".input_record.fasta",
+        )
+        alignments = [
+            MiniprotAlignment(
+                alignment_id=f"{identifier}.{index}",
+                work_unit_id=record.record_key,
+                sample=record.sample,
+                locus=record.locus,
+                source_fasta=source,
+                source_record=record.original_id,
+                scaffold=record.original_id,
+                query_id="Aa1_query",
+                target_start=1,
+                target_end=3,
+                strand="+",
+                query_start=0,
+                query_end=1,
+                query_length=1,
+                aligned_query_aa=1,
+                matches=1,
+                mismatches=None,
+                identity=1.0,
+                query_coverage=1.0,
+                alignment_score=1.0,
+                mapping_quality=60,
+                frameshifts=0,
+                stop_codons=0,
+                intron_count=0,
+                maximum_intron_bp=0,
+                raw_attributes="",
+                raw_line="",
+                filter_status=status,
+            )
+            for index, status in enumerate(filter_statuses, 1)
+        ]
+        status = result_status or (
+            "completed" if "PASS" in filter_statuses else "no_hit"
+        )
+        result = WorkUnitResult(unit, status, alignments)
+        STAGE.write_unit_status(
+            unit, result, pipeline_root, paths.contig_manifest,
+            {"query.faa": "hash"}, "config-hash", False,
+        )
+        return result
 
     def test_multirecord_parsing_metadata_and_deterministic_keys(self) -> None:
         """Parse every record and keep strand/type metadata record-local."""
@@ -232,6 +315,119 @@ class MiniprotStageTests(unittest.TestCase):
         self.assertEqual(result.filter_status, "REJECT")
         self.assertGreaterEqual(len(result.rejection_reasons), 6)
 
+    def test_cleanup_enabled_deletes_no_hit_and_rejected_only_files(self) -> None:
+        """Recursively delete both kinds of successful unsupported root."""
+        no_hit = self.make_cleanup_result("nohit", ())
+        rejected = self.make_cleanup_result("rejected", ("REJECT", "REJECT"))
+        paths = STAGE.PipelinePaths(self.root / "hd_gene_prediction")
+        shared = paths.summaries / "existing_summary.tsv"
+        shared.parent.mkdir(parents=True, exist_ok=True)
+        shared.write_text("preserve\n", encoding="utf-8")
+        for result in (no_hit, rejected):
+            contig_root = result.work_unit.work_dir.parent
+            self.assertTrue((contig_root / "contig_manifest.json").is_file())
+            self.assertTrue((contig_root / "02_candidates/preserve.tsv").is_file())
+
+        audit = STAGE.cleanup_unsupported_contigs(
+            [no_hit, rejected], paths, enabled=True
+        )
+
+        for result in (no_hit, rejected):
+            contig_root = result.work_unit.work_dir.parent
+            self.assertFalse(contig_root.exists())
+            self.assertTrue(result.work_unit.record.source_fasta.is_file())
+        self.assertTrue(shared.is_file())
+        with audit.open(encoding="utf-8", newline="") as handle:
+            rows = {
+                row["contig"]: row
+                for row in csv.DictReader(handle, delimiter="\t")
+            }
+        self.assertEqual(rows["nohit"]["processing_status"], "no_hit")
+        self.assertEqual(
+            rows["nohit"]["final_action"],
+            "deleted_success_zero_passing_hits",
+        )
+        self.assertEqual(
+            rows["rejected"]["final_action"],
+            "deleted_success_zero_passing_hits",
+        )
+
+    def test_cleanup_enabled_retains_supported_and_failed_units(self) -> None:
+        """Keep supported data and genuine failure diagnostics intact."""
+        passing = self.make_cleanup_result("passing", ("REJECT", "PASS"))
+        failed = self.make_cleanup_result("failed", (), result_status="failed")
+        paths = STAGE.PipelinePaths(self.root / "hd_gene_prediction")
+        audit = STAGE.cleanup_unsupported_contigs(
+            [passing, failed], paths, enabled=True
+        )
+        self.assertTrue(passing.work_unit.work_dir.is_dir())
+        self.assertTrue(failed.work_unit.work_dir.is_dir())
+        with audit.open(encoding="utf-8", newline="") as handle:
+            rows = {
+                row["contig"]: row
+                for row in csv.DictReader(handle, delimiter="\t")
+            }
+        self.assertEqual(
+            rows["passing"]["final_action"], "retained_passing_hits"
+        )
+        self.assertEqual(
+            rows["failed"]["final_action"], "retained_error"
+        )
+
+    def test_cleanup_retains_incomplete_and_interrupted_roots(self) -> None:
+        """Preserve every non-successful contig tree for diagnosis."""
+        incomplete = self.make_cleanup_result(
+            "incomplete", (), result_status="incomplete"
+        )
+        interrupted = self.make_cleanup_result(
+            "interrupted", (), result_status="interrupted"
+        )
+        paths = STAGE.PipelinePaths(self.root / "hd_gene_prediction")
+        audit = STAGE.cleanup_unsupported_contigs(
+            [incomplete, interrupted], paths, enabled=True
+        )
+        self.assertTrue(incomplete.work_unit.work_dir.parent.is_dir())
+        self.assertTrue(interrupted.work_unit.work_dir.parent.is_dir())
+        with audit.open(encoding="utf-8", newline="") as handle:
+            self.assertEqual(
+                {row["final_action"] for row in csv.DictReader(handle, delimiter="\t")},
+                {"retained_error"},
+            )
+
+    def test_cleanup_disabled_retains_unsupported_files(self) -> None:
+        """Retain no-passing-hit data for debugging when cleanup is disabled."""
+        result = self.make_cleanup_result("debug", ("REJECT",))
+        paths = STAGE.PipelinePaths(self.root / "hd_gene_prediction")
+        audit = STAGE.cleanup_unsupported_contigs([result], paths, enabled=False)
+        self.assertTrue(result.work_unit.work_dir.is_dir())
+        with audit.open(encoding="utf-8", newline="") as handle:
+            row = next(csv.DictReader(handle, delimiter="\t"))
+        self.assertEqual(row["cleanup_enabled"], "false")
+        self.assertEqual(
+            row["final_action"], "retained_cleanup_disabled",
+        )
+
+    def test_cleanup_creates_no_combined_fasta(self) -> None:
+        """Write only the compact audit and never duplicate scaffold sequence."""
+        result = self.make_cleanup_result("no_copy", ("PASS",))
+        paths = STAGE.PipelinePaths(self.root / "hd_gene_prediction")
+        STAGE.cleanup_unsupported_contigs([result], paths, enabled=True)
+        generated_fastas = [
+            path for path in paths.root.rglob("*")
+            if path.is_file() and path.suffix.lower() in {".fa", ".fasta", ".fna"}
+        ]
+        self.assertEqual(generated_fastas, [])
+
+    def test_cleanup_invariant_rejects_surviving_successful_no_hit_root(self) -> None:
+        """Fail loudly if recursive deletion leaves a successful no-hit root."""
+        result = self.make_cleanup_result("undeleted", ())
+        paths = STAGE.PipelinePaths(self.root / "hd_gene_prediction")
+        with patch.object(STAGE.shutil, "rmtree", return_value=None):
+            with self.assertRaisesRegex(
+                RuntimeError, "successful zero-pass contig root still exists"
+            ):
+                STAGE.cleanup_unsupported_contigs([result], paths, enabled=True)
+
     def test_atomic_manifest_write_and_validation(self) -> None:
         """Atomically write and validate an authoritative upstream manifest."""
         stage = self.root
@@ -318,6 +514,7 @@ class MiniprotStageTests(unittest.TestCase):
             Path(config["pipeline"]["output_root"]),
             (self.root / "results/hd_gene_prediction").resolve(),
         )
+        self.assertFalse(config["cleanup_no_hit_contigs"]["enabled"])
 
 
 if __name__ == "__main__":

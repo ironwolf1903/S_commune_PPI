@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SRC = Path(__file__).parents[1] / "src"
+SRC = Path(__file__).parents[1] / "scripts"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
@@ -223,10 +223,14 @@ class SampleCentricContractTests(unittest.TestCase):
 
     def test_only_production_stage_config_names_are_active(self) -> None:
         """Use the renamed prediction YAML and no old final-stage YAML."""
-        config_root = SRC.parent / "configs/hd_gene_prediction"
-        for name in ("miniprot.yaml", "candidates.yaml", "hints.yaml", "prediction.yaml"):
+        config_root = SRC.parent / "configs/hd_gene_prediction/stage_yamls"
+        for name in (
+            "miniprot.yaml", "candidates.yaml", "hints.yaml",
+            "prediction.yaml", "rename_and_save.yaml",
+        ):
             self.assertTrue((config_root / name).is_file())
         self.assertFalse((config_root / "predict_and_collect.yaml").exists())
+        self.assertFalse((config_root / "consolidate_instances.yaml").exists())
 
     def test_wrappers_are_fixed_argument_free_entry_points(self) -> None:
         """Keep one fixed YAML and no argument forwarding in every wrapper."""

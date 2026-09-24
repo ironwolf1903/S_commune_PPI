@@ -1,25 +1,112 @@
 # S. commune PPI workflows
 
+## Homeodomain annotation and AF3 preprocessing
+
+The HPC-oriented HD annotation package is `scripts/hd_annotation`. Its
+configuration, explicit per-HMM threshold model, AF3 clipping rules, commands,
+and outputs are documented in
+[`configs/hd_annotation/README_hd_pipeline.md`](configs/hd_annotation/README_hd_pipeline.md).
+
+```bash
+python -m scripts.hd_annotation run \
+  --config configs/hd_annotation/hd_pipeline_config.yml \
+  --no-plots
+```
+
+The ready-to-edit Slurm launcher requires no arguments:
+
+```bash
+sbatch run_hd_annotation.sh
+```
+
+## Protein embedding generation and analysis
+
+The embedding workflow is organized under `scripts/embeddings/`:
+
+- `generation/embed.py` generates pooled ProtT5 embeddings from configured
+  FASTA datasets.
+- `analysis/analysis_common.py` is shared library code for loading, metadata,
+  dimensionality reduction, and statistics; it is not an executable stage.
+- `analysis/clustering/clustering.py` performs unsupervised clustering and
+  cluster-space diagnostics.
+- `analysis/plotting/plotting.py` creates independent PCA/UMAP/t-SNE views and
+  biological-label permutation baselines.
+
+```text
+Stage-05 renamed FASTAs
+          |
+          v
+generation/embed.py
+          |
+          v
+pooled embedding HDF5 + metadata TSV
+          |                         |
+          v                         v
+clustering.py                  plotting.py
+          |                         |
+          v                         v
+cluster TSVs, heatmaps,        coordinates and figures
+representatives, diagnostics
+```
+
+Plotting can run directly on pooled embeddings. Cluster-colored plots are an
+optional use of clustering outputs, not a prerequisite for visualization.
+
+The current YAML files are:
+
+```text
+configs/embeddings/embeddings.yaml
+configs/embeddings/analysis_inputs.yaml
+configs/embeddings/clustering.yaml
+configs/embeddings/plotting.yaml
+```
+
+Run locally from the repository root:
+
+```bash
+python scripts/embeddings/generation/embed.py \
+  --config configs/embeddings/embeddings.yaml
+python -m scripts.embeddings.analysis.clustering.clustering \
+  --config configs/embeddings/clustering.yaml
+python -m scripts.embeddings.analysis.plotting.plotting \
+  --config configs/embeddings/plotting.yaml
+```
+
+The two analysis stages have CPU-only LRZ wrappers:
+
+```bash
+sbatch scripts/embeddings/analysis/clustering/run_clustering.sh
+sbatch scripts/embeddings/analysis/plotting/run_plotting.sh
+```
+
+Detailed schemas, output semantics, and environment setup are documented in
+`scripts/embeddings/analysis/ANALYSIS.md`.
+
 ## Protein-guided AUGUSTUS HD prediction
 
-The authoritative pipeline is the four-stage implementation under
-`src/hd_gene_prediction/`: miniprot alignment, constrained candidates and
-neighborhoods, AUGUSTUS hint generation, and complete-record AUGUSTUS/HMMER
-prediction and collection. Each FASTA record is an independent
-sample/locus/contig work unit, including records from a multi-record FASTA.
+The authoritative computational pipeline is under
+`scripts/hd_gene_prediction/`: filtered miniprot alignment, constrained
+candidates/neighborhoods with optional sublocus reassignment, adaptive
+AUGUSTUS hint generation, and complete-record AUGUSTUS/HMMER prediction and
+candidate ranking. Stage 05 collapses final proteins by their authoritative
+selected genomic neighborhood, resolves ti/ai labels only for samples with
+multiple Aa or Ab instances, then renames and exports the Stage-04 FASTA.
+Each FASTA record is an independent sample/locus/contig work unit, including
+records from a multi-record FASTA.
 
 Run the stages locally with their production YAML files, or submit the fixed
 argument-free Slurm wrappers in order:
 
 ```bash
-sbatch src/hd_gene_prediction/01_miniprot/run_miniprot.sh
-sbatch src/hd_gene_prediction/02_candidates/run_candidates.sh
-sbatch src/hd_gene_prediction/03_hints/run_hints.sh
-sbatch src/hd_gene_prediction/04_prediction/run_prediction.sh
+sbatch scripts/hd_gene_prediction/01_miniprot/run_miniprot.sh
+sbatch scripts/hd_gene_prediction/02_candidates/run_candidates.sh
+sbatch scripts/hd_gene_prediction/03_hints/run_hints.sh
+sbatch scripts/hd_gene_prediction/04_prediction/run_prediction.sh
+sbatch scripts/hd_gene_prediction/05_rename_and_save/run_rename_and_save.sh
 ```
 
-All stages share `configs/hd_gene_prediction/*.yaml` and one output root. The
-authoritative hierarchy is sample-centric:
+Stages use `configs/hd_gene_prediction/stage_yamls/*.yaml` and one output root.
+The authoritative hierarchy is sample-centric:
 
 ```text
 hd_gene_prediction/
@@ -49,6 +136,20 @@ within each candidate, and selects at most one transcript per candidate:
 miniprot -> candidate metadata -> optional hints -> AUGUSTUS alternatives
          -> candidate eligibility -> evidence-aware ranking -> one protein/candidate
 ```
+
+Stage 01 can recursively delete the complete generated contig root after
+successful processing when no alignment passes the configured filters; error
+and incomplete roots are retained. This is a storage-only toggle, and no
+filtered combined FASTA is written. No-hit and rejected-only scaffolds remain
+in the higher-level audit but do not become Stage-02 work units whether cleanup
+is enabled or disabled. Stage 02 can reassign each selected neighborhood by unique
+Schizophyllum `Aa*` versus `Ab*` query counts; outgroups never vote. Stage 03
+separates missing coding sequence from a bounded exponential intron-uncertainty
+allowance and records every expansion term. Stage 04 writes hard failures to a
+rejection table and only eligible siblings to the candidate-relative ranking
+table. The former consolidation/instance reconstruction step is intentionally
+absent: biological assignment now occurs at the selected-neighborhood stage,
+and distinct valid neighborhoods remain distinct predictions.
 
 ## Preliminary mating-type FASTA renaming
 

@@ -1,0 +1,27 @@
+inputs:
+  af3_output_dirs:
+    - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/output
+
+paths:
+  pdb_output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/structure_annotation/pdb/structures
+  pdb_manifest_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/structure_annotation/pdb/manifests
+  dssp_raw_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/structure_annotation/dssp/raw
+  dssp_table_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/structure_annotation/dssp/tables
+  dssp_manifest_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/structure_annotation/dssp/manifests
+
+conversion:
+  process_top_ranked_only: true
+  overwrite: false
+
+dssp:
+  executable: mkdssp
+  overwrite: false
+
+validation:
+  fail_on_duplicate_structure_ids: true
+  fail_on_missing_model_cif: true
+  fail_on_conversion_error: true
+  fail_on_dssp_error: true
+
+logging:
+  level: INFO

@@ -83,18 +83,23 @@ def run_mobidb_lite(combined_fasta: Path, config: MobiDBLiteConfig, output_dir: 
         LOGGER.info("Reusing configured MobiDB-lite output file: %s", config.output_file)
         return config.output_file
 
-    if config.reuse_existing and default_output.exists():
-        LOGGER.info("Reusing existing MobiDB-lite output file: %s", default_output)
-        return default_output
-
     if not combined_fasta.exists():
         raise FileNotFoundError(f"Combined MobiDB-lite FASTA does not exist: {combined_fasta}")
+
+    if (
+        config.reuse_existing
+        and default_output.exists()
+        and default_output.stat().st_mtime >= combined_fasta.stat().st_mtime
+    ):
+        LOGGER.info("Reusing existing MobiDB-lite output file: %s", default_output)
+        return default_output
 
     command = [config.executable]
     if config.force:
         command.append("--force")
-    if config.format:
-        command.extend(["--format", config.format])
+    # The parser deliberately consumes MobiDB-lite's consensus-bearing mobidb
+    # JSON-lines format; this scientific invariant is not a YAML option.
+    command.extend(["--format", "mobidb"])
     if config.threads:
         command.extend(["--threads", str(config.threads)])
     command.extend(config.extra_args)

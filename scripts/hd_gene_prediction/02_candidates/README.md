@@ -12,10 +12,26 @@ records retain all neighborhoods, full-scaffold `mat_Aa` selects the leftmost,
 and full-scaffold `mat_Ab` selects the rightmost. Candidate and neighborhood
 counts remain distinct.
 
+After neighborhood selection, optional `sublocus_reassignment.enabled`
+classifies each selected neighborhood independently. The vote counts unique
+query IDs beginning with `Aa` and `Ab`; duplicate alignment rows do not add
+votes. Coprinopsis/Coprinus and every other outgroup are recorded and warned
+about but never enter either count. Aa-majority neighborhoods become `mat_Aa`,
+Ab-majority neighborhoods become `mat_Ab`, and a tie preserves the original
+extraction locus with an ambiguity warning. Because the unit is the selected
+neighborhood rather than the scaffold, two neighborhoods on one scaffold can
+resolve differently.
+
+`original_sublocus`, `inferred_sublocus`, and `reassigned` are propagated as
+candidate metadata; the original label remains provenance only after a
+successful reassignment. The per-record and global
+`sublocus_reassignment.tsv` additionally lists Aa, Ab, and outgroup IDs and
+counts.
+
 ```bash
-python src/hd_gene_prediction/02_candidates/build_candidates.py \
-  --config configs/hd_gene_prediction/candidates.yaml
-sbatch src/hd_gene_prediction/02_candidates/run_candidates.sh
+python scripts/hd_gene_prediction/02_candidates/build_candidates.py \
+  --config configs/hd_gene_prediction/stage_yamls/candidates.yaml
+sbatch scripts/hd_gene_prediction/02_candidates/run_candidates.sh
 ```
 
 Nonempty results are compact: `candidates.tsv` and `neighborhoods.tsv` under

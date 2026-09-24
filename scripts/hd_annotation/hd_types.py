@@ -3,11 +3,47 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Mapping
 
 HD_TYPE_HD1 = "HD1"
 HD_TYPE_HD2 = "HD2"
 HD_TYPE_UNKNOWN = "Unknown/other"
+ANALYSIS_GROUPS = ("AaHD1", "AaHD2", "AbHD1", "AbHD2")
+
+
+@dataclass(frozen=True)
+class HeaderAnnotation:
+    """Identity fields parsed only from the standard FASTA identifier."""
+
+    sublocus: str
+    raw_header_hd_type: str
+    normalized_hd_type: str
+    analysis_group: str
+
+
+def parse_standard_header(header: str) -> HeaderAnnotation:
+    """Parse ``Aa/Ab..._HD...`` while retaining the header label verbatim."""
+
+    protein_id = str(header).strip().lstrip(">").split()[0]
+    components = protein_id.split("_")
+    sublocus = components[0] if components else ""
+    raw_hd_type = components[1] if len(components) > 1 else ""
+    normalized = normalize_hd_type(raw_hd_type)
+
+    if sublocus.lower().startswith("aa"):
+        locus = "Aa"
+    elif sublocus.lower().startswith("ab"):
+        locus = "Ab"
+    else:
+        locus = ""
+    group = f"{locus}{normalized}" if locus and normalized in {HD_TYPE_HD1, HD_TYPE_HD2} else ""
+    return HeaderAnnotation(
+        sublocus=sublocus,
+        raw_header_hd_type=raw_hd_type,
+        normalized_hd_type=normalized,
+        analysis_group=group,
+    )
 
 
 def get_hd_type_palette() -> dict[str, str]:

@@ -1,0 +1,29 @@
+inputs:
+  build_manifest: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/manifests/build_inputs_manifest.tsv
+
+paths:
+  pipeline_output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/pipeline_output
+  manifest_path: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/manifests/data_pipeline_manifest.tsv
+  model_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/model
+  temporary_batch_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/tmp/data_pipeline
+  per_target_log_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/logs/data_pipeline
+
+alphafold3:
+  database_dir: /dss/dssfs04/pn69za/pn69za-dss-0004/datasets/alphafold3
+  enroot_image: /dss/dssfs04/pn69za/pn69za-dss-0004/containers/shared/alphafold3/alphafold3_main-1e9ece2.sqsh
+
+batching:
+  batch_size: 50
+
+execution:
+  resume: true
+  rerun_failed: true
+  overwrite_successful: false
+  continue_after_failed_batch: true
+
+validation:
+  require_valid_raw_json: true
+  require_valid_processed_json: true
+
+logging:
+  level: INFO

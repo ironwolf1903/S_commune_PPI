@@ -10,26 +10,26 @@ embedding:
     per_protein: true
     per_residue: false
   inputs:
-    coprinopsis_matAa:
-      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/ref_hd_proteins/Coprinopsis_cinerea/mat_Aa_references.faa
-      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/embeddings/Coprinopsis_cinerea/reference/mat_Aa
-    coprinopsis_matAb:
-      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/ref_hd_proteins/Coprinopsis_cinerea/mat_Ab_references.faa
-      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/embeddings/Coprinopsis_cinerea/reference/mat_Ab
+#  coprinopsis_matAa:
+#    fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/ref_hd_proteins/Coprinopsis_cinerea/mat_Aa_references.faa
+#    output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/embeddings/Coprinopsis_cinerea/reference/mat_Aa
+#  coprinopsis_matAb:
+#      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/ref_hd_proteins/Coprinopsis_cinerea/mat_Ab_references.faa
+#      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/embeddings/Coprinopsis_cinerea/reference/mat_Ab
     schizophyllum_matAa_pred:
-      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/sequences/Schizophyllum_commune/matAa/mat_Aa.renamed.faa
-      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/embeddings/Schizophyllum_commune/predicted/mat_Aa
+      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/predicted/Schizophyllum_commune/matAa/mat_Aa.renamed.faa
+      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/embeddings/Schizophyllum_commune/predicted/mat_Aa
     schizophyllum_matAb_pred:
-      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/sequences/Schizophyllum_commune/matAb/mat_Ab.renamed.faa
-      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/embeddings/Schizophyllum_commune/predicted/mat_Ab
-    schizophyllum_matAa_ref:
-      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/ref_hd_proteins/Schizophyllum_commune/mat_Aa_reference.faa
-      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/embeddings/Schizophyllum_commune/reference/mat_Aa
-    schizophyllum_matAb_ref:
-      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/ref_hd_proteins/Schizophyllum_commune/mat_Ab_reference.faa
-      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/embeddings/Schizophyllum_commune/reference/mat_Ab
+      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/predicted/Schizophyllum_commune/matAb/mat_Ab.renamed.faa
+      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/embeddings/Schizophyllum_commune/predicted/mat_Ab
+#    schizophyllum_matAa_ref:
+#      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/ref_hd_proteins/Schizophyllum_commune/mat_Aa_reference.faa
+#      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/embeddings/Schizophyllum_commune/reference/mat_Aa
+#    schizophyllum_matAb_ref:
+#      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/ref_hd_proteins/Schizophyllum_commune/mat_Ab_reference.faa
+#      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/embeddings/Schizophyllum_commune/reference/mat_Ab
 execution:
   resume: false
-  overwrite: false
+  overwrite: true
 logging:
   level: INFO

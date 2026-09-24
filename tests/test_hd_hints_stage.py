@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SRC = Path(__file__).parents[1] / "src"
+SRC = Path(__file__).parents[1] / "scripts"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
@@ -295,6 +295,7 @@ class HintStageTests(unittest.TestCase):
                 item["candidate_id"]: [self.alignment(
                     f"aln_{item['candidate_id']}",
                     ((int(item["start_0based"]), int(item["end_0based_exclusive"])),),
+                    strand=item["strand"],
                 )]
                 for item in candidates
             },
@@ -364,8 +365,10 @@ class HintStageTests(unittest.TestCase):
         candidates.write_text(
             "candidate_id\trecord_key\tscaffold\talignment_ids\t"
             "start_0based\tend_0based_exclusive\tstrand\t"
-            "best_evidence_score\n"
-            "cand1\trecord_key\tscaffold1\taln1\t100\t150\t+\t0.735\n",
+            "best_evidence_score\toriginal_sublocus\t"
+            "inferred_sublocus\treassigned\n"
+            "cand1\trecord_key\tscaffold1\taln1\t100\t150\t+\t0.735\t"
+            "mat_Aa\tmat_Aa\tfalse\n",
             encoding="utf-8",
         )
         neighborhoods = stage02 / "neighborhoods.tsv"
@@ -802,7 +805,10 @@ class HintStageTests(unittest.TestCase):
 
     def test_production_yaml_matches_complete_default_schema(self) -> None:
         """Load production YAML and prove its complete tree matches defaults."""
-        path = SRC.parents[0] / "configs/hd_gene_prediction/hints.yaml"
+        path = (
+            SRC.parents[0]
+            / "configs/hd_gene_prediction/stage_yamls/hints.yaml"
+        )
         raw = STAGE.yaml.safe_load(path.read_text(encoding="utf-8"))
         audit = STAGE.audit_configuration_schema(raw)
         self.assertEqual(audit.unknown_yaml_keys, ())
@@ -815,9 +821,8 @@ class HintStageTests(unittest.TestCase):
         aggregation = resolved["candidate_structure_hints"][
             "alignment_aggregation"
         ]
-        self.assertEqual(aggregation["minimum_supporting_alignments"], 1)
         self.assertEqual(
-            resolved["candidate_structure_hints"]["alignments"]["use"], 3
+            resolved["candidate_structure_hints"]["alignments"]["use"], "all"
         )
 
     def test_schema_audit_reports_all_unknown_and_type_errors_at_once(self) -> None:
@@ -842,8 +847,8 @@ class HintStageTests(unittest.TestCase):
             message,
         )
 
-    def test_terminal_policy_enum_and_minimum_support_are_runtime_active(self) -> None:
-        """Reject obsolete policies and apply the configured support minimum."""
+    def test_obsolete_terminal_aggregation_keys_are_rejected(self) -> None:
+        """Reject removed policies and minimum-support aggregation controls."""
         config_path = self.root / "hints.yaml"
         for policy, expected in (
             ("largest_well_supported", "unknown YAML key"),
@@ -873,33 +878,10 @@ class HintStageTests(unittest.TestCase):
         )
         payload["candidate_structure_hints"]["alignment_aggregation"][
             "minimum_supporting_alignments"
-        ] = 0
-        config_path.write_text(
-            STAGE.yaml.safe_dump(payload), encoding="utf-8"
-        )
-        with self.assertRaisesRegex(
-            STAGE.HintConfigurationError, "integer >= 1"
-        ):
-            STAGE.load_hint_config(config_path)
-
-        self.config["candidate_structure_hints"]["genicpart"]["enabled"] = True
-        self.config["candidate_structure_hints"]["alignment_aggregation"][
-            "minimum_supporting_alignments"
         ] = 2
-        self.candidates["cand1"] = self.candidate(
-            "cand1", 100, 200, 0.8
-        )
-        one = self.alignment("one", ((100, 200),), query_start=0)
-        result = self.process(
-            members={"cand1": ("one",)}, alignments={"one": one}
-        )
-        self.assertEqual(
-            result.statistics[
-                "candidates_lacking_reliable_terminal_alignment_evidence"
-            ],
-            1,
-        )
-        self.assertEqual(result.diagnostics[0]["alignment_ids_used"], "")
+        config_path.write_text(STAGE.yaml.safe_dump(payload), encoding="utf-8")
+        with self.assertRaisesRegex(STAGE.HintConfigurationError, "unknown YAML key"):
+            STAGE.load_hint_config(config_path)
 
     def test_invalid_candidate_structure_options_are_rejected(self) -> None:
         """Reject unsafe switches and invalid candidate-geometry distances."""
@@ -950,6 +932,34 @@ class HintStageTests(unittest.TestCase):
                 )
                 with self.assertRaises(STAGE.HintConfigurationError):
                     STAGE.load_hint_config(config_path)
+
+    def test_representative_alignment_weights_are_numeric_nonnegative_and_sum_one(
+        self,
+    ) -> None:
+        """Reject malformed or non-normalized terminal ranking weights."""
+        config_path = self.root / "invalid_weights.yaml"
+        base = copy.deepcopy(STAGE.DEFAULT_CONFIG)
+        base["pipeline"]["output_root"] = "output"
+        base["upstream"]["candidates_manifest"] = "manifest.json"
+        weights = base["candidate_structure_hints"]["adaptive_expansion"][
+            "terminal_estimation"
+        ]["representative_weights"]
+        for identity, coverage in ((-0.1, 1.1), (0.4, 0.4), (True, 0.0), ("0.5", 0.5)):
+            with self.subTest(identity=identity, coverage=coverage):
+                payload = copy.deepcopy(base)
+                target = payload["candidate_structure_hints"][
+                    "adaptive_expansion"
+                ]["terminal_estimation"]["representative_weights"]
+                target["identity"] = identity
+                target["query_coverage"] = coverage
+                config_path.write_text(
+                    STAGE.yaml.safe_dump(payload), encoding="utf-8"
+                )
+                with self.assertRaisesRegex(
+                    STAGE.HintConfigurationError, "representative_weights"
+                ):
+                    STAGE.load_hint_config(config_path)
+        self.assertEqual(weights, {"identity": 0.5, "query_coverage": 0.5})
 
     def test_alignments_use_yaml_union_accepts_only_all_or_positive_int(self) -> None:
         """Accept the intentional string/integer union without numeric strings."""
@@ -1015,7 +1025,8 @@ class HintStageTests(unittest.TestCase):
         """Use common source-P bins while keeping irpart bonuses weaker."""
         path = (
             SRC.parents[0]
-            / "configs/hd_gene_prediction/extrinsic.miniprot.scoreclasses.cfg"
+            / "configs/hd_gene_prediction/augustus_ext/"
+            "extrinsic.miniprot.scoreclasses.cfg"
         )
         rows: dict[str, tuple[list[float], list[float]]] = {}
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -1237,8 +1248,8 @@ class HintStageTests(unittest.TestCase):
         candidate = self.candidate("only", 500, 600, 0.8)
         _, _, complete = self.structure([candidate])
         self.assertEqual(
-            (complete[0]["requested_n_terminal_expansion_bp"],
-             complete[0]["requested_c_terminal_expansion_bp"]),
+            (complete[0]["n_additional_request_beyond_core_bp"],
+             complete[0]["c_additional_request_beyond_core_bp"]),
             (30, 30),
         )
         partial = self.alignment(
@@ -1248,10 +1259,38 @@ class HintStageTests(unittest.TestCase):
         _, _, rows = self.structure(
             [candidate], alignments={"only": [partial]}
         )
-        self.assertEqual(rows[0]["missing_n_terminal_aa"], 53)
-        self.assertEqual(rows[0]["missing_c_terminal_aa"], 20)
-        self.assertEqual(rows[0]["requested_n_terminal_expansion_bp"], 339)
-        self.assertEqual(rows[0]["requested_c_terminal_expansion_bp"], 190)
+        self.assertEqual(rows[0]["missing_n_aa"], 53)
+        self.assertEqual(rows[0]["missing_c_aa"], 20)
+        self.assertEqual(rows[0]["n_projection_capped_bp"], 567)
+        self.assertEqual(rows[0]["c_projection_capped_bp"], 281)
+
+    def test_dynamic_intron_function_is_bounded_monotonic_and_audited(self) -> None:
+        """Apply the normalized exponential independently and cap total space."""
+        fractions = [index / 10 for index in range(11)]
+        values = [STAGE.dynamic_intron_fraction(value, 2.0) for value in fractions]
+        self.assertEqual(values[0], 0.0)
+        self.assertEqual(values[-1], 1.0)
+        self.assertEqual(values, sorted(values))
+        self.assertTrue(all(0.0 <= value <= 1.0 for value in values))
+
+        candidate = self.candidate("only", 500, 600, 0.8)
+        internal = self.alignment(
+            "internal", ((500, 600),), query_start=100, query_end=150,
+            query_length=200, query_coverage=0.25,
+        )
+        _, _, rows = self.structure(
+            [candidate], alignments={"only": [internal]},
+            expansion__maximum_expansion_bp=300,
+        )
+        row = rows[0]
+        self.assertEqual(row["n_missing_coding_bp"], 300)
+        self.assertLessEqual(row["n_dynamic_intron_allowance_bp"], 500)
+        self.assertGreater(
+            row["n_projection_uncapped_bp"],
+            row["n_missing_coding_bp"] + 30,
+        )
+        self.assertEqual(row["n_projection_capped_bp"], 300)
+        self.assertEqual(row["n_projection_capped"], "true")
 
     def test_minus_complete_n_maps_base_request_to_genomic_right(self) -> None:
         """Map native query index 1 to a base-only reverse-strand right request."""
@@ -1265,13 +1304,15 @@ class HintStageTests(unittest.TestCase):
                 [candidate], alignments={"only": [alignment]}
             )
         row = rows[0]
-        self.assertEqual(row["minimum_reliable_query_start"], 1)
-        self.assertEqual(row["missing_N_aa"], 0)
-        self.assertEqual(row["requested_N_expansion_bp"], 30)
-        self.assertEqual(row["genomic_right_request_bp"], 30)
+        self.assertEqual(row["minimum_reliable_query_start_0based"], 0)
+        self.assertEqual(row["missing_n_aa"], 0)
+        self.assertEqual(row["n_additional_request_beyond_core_bp"], 30)
         debug_text = "\n".join(captured.output)
         self.assertIn("strand=- min_qstart=1", debug_text)
-        self.assertIn("genomic_left_request=190 genomic_right_request=30", debug_text)
+        self.assertIn(
+            "genomic_left_additional=281 genomic_right_additional=30",
+            debug_text,
+        )
 
     def test_minus_incomplete_c_expands_only_beyond_left_base_request(self) -> None:
         """Put reverse-strand missing-C extension on genomic left only."""
@@ -1284,9 +1325,9 @@ class HintStageTests(unittest.TestCase):
             [candidate], alignments={"only": [alignment]}
         )
         row = rows[0]
-        self.assertEqual(row["missing_C_aa"], 20)
-        self.assertEqual(row["genomic_left_request_bp"], 190)
-        self.assertEqual(row["genomic_right_request_bp"], 30)
+        self.assertEqual(row["missing_c_aa"], 20)
+        self.assertEqual(row["c_additional_request_beyond_core_bp"], 281)
+        self.assertEqual(row["n_additional_request_beyond_core_bp"], 30)
 
     def test_plus_incomplete_n_expands_only_beyond_left_base_request(self) -> None:
         """Put plus-strand missing-N extension on genomic left only."""
@@ -1299,9 +1340,9 @@ class HintStageTests(unittest.TestCase):
             [candidate], alignments={"only": [alignment]}
         )
         row = rows[0]
-        self.assertEqual(row["missing_N_aa"], 36)
-        self.assertEqual(row["genomic_left_request_bp"], 288)
-        self.assertEqual(row["genomic_right_request_bp"], 30)
+        self.assertEqual(row["missing_n_aa"], 36)
+        self.assertEqual(row["n_additional_request_beyond_core_bp"], 435)
+        self.assertEqual(row["c_additional_request_beyond_core_bp"], 30)
 
     def test_plus_incomplete_c_expands_only_beyond_right_base_request(self) -> None:
         """Put plus-strand missing-C extension on genomic right only."""
@@ -1314,9 +1355,9 @@ class HintStageTests(unittest.TestCase):
             [candidate], alignments={"only": [alignment]}
         )
         row = rows[0]
-        self.assertEqual(row["missing_C_aa"], 20)
-        self.assertEqual(row["genomic_left_request_bp"], 30)
-        self.assertEqual(row["genomic_right_request_bp"], 190)
+        self.assertEqual(row["missing_c_aa"], 20)
+        self.assertEqual(row["n_additional_request_beyond_core_bp"], 30)
+        self.assertEqual(row["c_additional_request_beyond_core_bp"], 281)
 
     def test_internal_gap_uses_only_two_facing_genomic_requests(self) -> None:
         """Exclude both candidates' outer-facing requests from competition."""
@@ -1347,30 +1388,32 @@ class HintStageTests(unittest.TestCase):
         self.assertEqual(first_left["gap_facing_side"], "right")
         self.assertEqual(first_left["gap_facing_request_bp"], 30)
         self.assertEqual(first_right["gap_facing_side"], "left")
-        self.assertEqual(first_right["gap_facing_request_bp"], 288)
-        self.assertEqual(first_left["allocated_gap_facing_bp"], 18)
-        self.assertEqual(first_right["allocated_gap_facing_bp"], 182)
+        self.assertEqual(first_right["gap_facing_request_bp"], 435)
+        self.assertEqual(first_left["allocated_gap_facing_bp"], 12)
+        self.assertEqual(first_right["allocated_gap_facing_bp"], 188)
         self.assertGreater(
-            second_left["genomic_left_request_bp"],
-            first_left["genomic_left_request_bp"],
+            second_left["c_additional_request_beyond_core_bp"],
+            first_left["c_additional_request_beyond_core_bp"],
         )
         self.assertEqual(
             (
                 second_left["allocated_gap_facing_bp"],
                 second_right["allocated_gap_facing_bp"],
             ),
-            (18, 182),
+            (12, 188),
         )
 
-    def test_any_reliable_alignment_reaching_index_one_completes_n(self) -> None:
-        """Use the smallest reliable start despite later and weak outliers."""
+    def test_representative_alignment_not_extreme_start_controls_expansion(self) -> None:
+        """Do not let a weaker query-start-one cross-hit suppress expansion."""
         candidate = self.candidate("only", 500, 600, 0.8)
         alignments = [
             self.alignment(
-                "complete_n", ((500, 530),), query_start=0, query_end=70
+                "complete_n", ((500, 530),), query_start=0, query_end=70,
+                identity=0.60,
             ),
             self.alignment(
-                "later", ((540, 570),), query_start=25, query_end=90
+                "later", ((540, 570),), query_start=25, query_end=90,
+                identity=0.95,
             ),
             self.alignment(
                 "weak_later", ((570, 600),), score=0.2,
@@ -1381,13 +1424,183 @@ class HintStageTests(unittest.TestCase):
             [candidate], alignments={"only": alignments}
         )
         row = rows[0]
-        self.assertEqual(row["minimum_reliable_query_start"], 1)
-        self.assertEqual(row["maximum_reliable_query_end"], 90)
-        self.assertEqual(row["missing_N_aa"], 0)
-        self.assertEqual(row["requested_N_expansion_bp"], 30)
+        self.assertEqual(row["minimum_reliable_query_start_0based"], 0)
+        self.assertEqual(row["maximum_reliable_query_end_exclusive"], 90)
+        self.assertEqual(row["representative_alignment_id"], "later")
+        self.assertEqual(row["missing_n_aa"], 25)
+        self.assertGreater(row["n_projection_capped_bp"], 30)
         self.assertEqual(
             row["alignment_ids_used"], "complete_n;later"
         )
+
+    def test_representative_parent_ranking_uses_complete_alignment_metrics(self) -> None:
+        """Apply the documented parent-level ranking in deterministic order."""
+        weights = {"identity": 0.5, "query_coverage": 0.5}
+        alignments = [
+            self.alignment(
+                "identity_led", ((100, 150),), identity=0.90,
+                query_coverage=0.45, aligned_query_aa=80, alignment_score=80,
+            ),
+            self.alignment(
+                "coverage_led", ((100, 150),), identity=0.75,
+                query_coverage=0.80, aligned_query_aa=70, alignment_score=70,
+            ),
+        ]
+        self.assertEqual(
+            STAGE._representative_terminal_alignment(alignments, weights).alignment_id,
+            "coverage_led",
+        )
+
+        ranking_cases = (
+            (
+                self.alignment("damaged", ((100, 150),), stop_codons=1),
+                self.alignment(
+                    "intact", ((100, 150),), identity=0.1,
+                    query_coverage=0.2,
+                ),
+                "intact",
+            ),
+            (
+                self.alignment("frameshifted", ((100, 150),), frameshifts=1),
+                self.alignment(
+                    "unshifted", ((100, 150),), identity=0.1,
+                    query_coverage=0.2,
+                ),
+                "unshifted",
+            ),
+            (
+                self.alignment("short", ((100, 150),), aligned_query_aa=50),
+                self.alignment("long", ((100, 150),), aligned_query_aa=80),
+                "long",
+            ),
+            (
+                self.alignment("low_score", ((100, 150),), alignment_score=20),
+                self.alignment("high_score", ((100, 150),), alignment_score=30),
+                "high_score",
+            ),
+            (
+                self.alignment("z_parent", ((100, 150),)),
+                self.alignment("a_parent", ((100, 150),)),
+                "a_parent",
+            ),
+        )
+        for first, second, expected in ranking_cases:
+            with self.subTest(expected=expected):
+                selected = STAGE._representative_terminal_alignment(
+                    [first, second], weights
+                )
+                self.assertEqual(selected.alignment_id, expected)
+
+    def test_plus_projection_uses_representative_cds_boundary_then_core_union(self) -> None:
+        """Project from the parent CDS start and request only beyond-core bases."""
+        candidate = self.candidate("only", 10000, 12000, 0.8, "+")
+        alignment_a = self.alignment(
+            "alignment_a", ((10000, 11500),), query_start=190,
+            query_end=700, query_length=1000, query_coverage=0.45,
+            identity=0.90,
+        )
+        alignment_b = self.alignment(
+            "alignment_b", ((10150, 12000),), query_start=242,
+            query_end=850, query_length=1000, query_coverage=0.80,
+            identity=0.75,
+        )
+        hints, _, rows = self.structure(
+            [candidate], sequence_length=20000,
+            alignments={"only": [alignment_a, alignment_b]},
+            expansion__base_boundary_uncertainty_bp=174,
+            expansion__dynamic_intron_allowance={"shape": 2.0, "maximum_bp": 0},
+        )
+        row = rows[0]
+        self.assertEqual(row["representative_alignment_id"], "alignment_b")
+        self.assertAlmostEqual(row["representative_composite_score"], 0.775)
+        self.assertEqual(row["representative_genomic_start_0based"], 10150)
+        self.assertEqual(row["n_representative_anchor_0based"], 10150)
+        self.assertEqual(row["n_projection_capped_bp"], 900)
+        self.assertEqual(row["n_predicted_boundary_0based"], 9250)
+        self.assertEqual(row["n_additional_request_beyond_core_bp"], 750)
+        expanded = next(hint for hint in hints if hint.feature_type == "genicpart")
+        self.assertEqual(expanded.start, 9250)
+
+    def test_projection_contained_inside_core_requests_no_additional_space(self) -> None:
+        """Do not double-count a representative projection already in the core."""
+        candidate = self.candidate("only", 10000, 12000, 0.8, "+")
+        representative = self.alignment(
+            "representative", ((10300, 12000),), query_start=66,
+            query_end=1000, query_length=1000, query_coverage=0.934,
+        )
+        hints, _, rows = self.structure(
+            [candidate], sequence_length=20000,
+            alignments={"only": [representative]},
+            expansion__base_boundary_uncertainty_bp=2,
+            expansion__dynamic_intron_allowance={"shape": 2.0, "maximum_bp": 0},
+        )
+        row = rows[0]
+        self.assertEqual(row["n_projection_capped_bp"], 200)
+        self.assertEqual(row["n_predicted_boundary_0based"], 10100)
+        self.assertEqual(row["n_additional_request_beyond_core_bp"], 0)
+        expanded = next(hint for hint in hints if hint.feature_type == "genicpart")
+        self.assertEqual(expanded.start, 10000)
+
+    def test_capped_projection_competes_only_for_part_beyond_core(self) -> None:
+        """Convert a 1500-bp capped projection with 1200 bp in-core to 300 bp."""
+        left = self.candidate("left", 7000, 8000, 0.8, "+")
+        candidate = self.candidate("right", 9000, 12000, 0.8, "+")
+        left_alignment = self.alignment(
+            "left", ((7000, 8000),), query_start=0,
+            query_end=1000, query_length=1000,
+        )
+        representative = self.alignment(
+            "representative", ((10200, 12000),), query_start=600,
+            query_end=1000, query_length=1000, query_coverage=0.40,
+        )
+        _, _, rows = self.structure(
+            [left, candidate], sequence_length=20000,
+            alignments={"left": [left_alignment], "right": [representative]},
+            expansion__base_boundary_uncertainty_bp=0,
+            expansion__dynamic_intron_allowance={"shape": 2.0, "maximum_bp": 0},
+            expansion__maximum_expansion_bp=1500,
+        )
+        row = next(item for item in rows if item["candidate_id"] == "right")
+        self.assertEqual(row["n_projection_capped_bp"], 1500)
+        self.assertEqual(row["n_predicted_boundary_0based"], 8700)
+        self.assertEqual(row["n_additional_request_beyond_core_bp"], 300)
+        self.assertEqual(row["gap_facing_side"], "left")
+        self.assertEqual(row["gap_facing_request_bp"], 300)
+        self.assertEqual(row["n_allocated_additional_bp"], 300)
+
+    def test_minus_projection_anchors_n_at_cds_end_and_c_at_cds_start(self) -> None:
+        """Map representative biological termini to reverse genomic sides."""
+        candidate = self.candidate("only", 10000, 12000, 0.8, "-")
+        representative = self.alignment(
+            "representative", ((10100, 11800),), strand="-", query_start=100,
+            query_end=800, query_length=1000, query_coverage=0.70,
+        )
+        hints, _, rows = self.structure(
+            [candidate], sequence_length=20000,
+            alignments={"only": [representative]},
+            expansion__base_boundary_uncertainty_bp=0,
+            expansion__dynamic_intron_allowance={"shape": 2.0, "maximum_bp": 0},
+        )
+        row = rows[0]
+        self.assertEqual(row["n_representative_anchor_0based"], 11800)
+        self.assertEqual(row["n_predicted_boundary_0based"], 12100)
+        self.assertEqual(row["n_additional_request_beyond_core_bp"], 100)
+        self.assertEqual(row["c_representative_anchor_0based"], 10100)
+        self.assertEqual(row["c_predicted_boundary_0based"], 9500)
+        self.assertEqual(row["c_additional_request_beyond_core_bp"], 500)
+        expanded = next(hint for hint in hints if hint.feature_type == "genicpart")
+        self.assertEqual((expanded.start, expanded.end), (9500, 12100))
+
+    def test_representative_projection_rejects_missing_or_invalid_cds_span(self) -> None:
+        """Require authoritative nonempty, increasing representative CDS blocks."""
+        candidate = self.candidate("only", 100, 200, 0.8, "+")
+        for intervals in ((), ((150, 150),)):
+            with self.subTest(intervals=intervals):
+                alignment = self.alignment("bad", intervals)
+                with self.assertRaisesRegex(ValueError, "CDS interval"):
+                    self.structure(
+                        [candidate], alignments={"only": [alignment]}
+                    )
 
     def test_multiple_alignments_extend_boundaries_and_ignore_weak_outlier(self) -> None:
         """Aggregate min/max per query while excluding weak extreme evidence."""
@@ -1424,9 +1637,10 @@ class HintStageTests(unittest.TestCase):
         _, _, rows = self.structure(
             [candidate], alignments={"only": alignments}
         )
-        self.assertEqual(rows[0]["missing_n_terminal_aa"], 5)
-        self.assertEqual(rows[0]["missing_c_terminal_aa"], 10)
-        self.assertEqual(rows[0]["query_length_used"], "100")
+        self.assertEqual(rows[0]["representative_alignment_id"], "long")
+        self.assertEqual(rows[0]["missing_n_aa"], 20)
+        self.assertEqual(rows[0]["missing_c_aa"], 40)
+        self.assertEqual(rows[0]["query_length_used"], "220")
 
     def test_reverse_strand_maps_n_and_c_to_opposite_genomic_sides(self) -> None:
         """Map reverse N expansion rightward and C expansion leftward."""
@@ -1442,10 +1656,10 @@ class HintStageTests(unittest.TestCase):
             item for item in hints
             if item.feature_type == "genicpart" and item.extra_attributes
         )
-        self.assertEqual(expanded.start, 310)
-        self.assertEqual(expanded.end, 810)
-        self.assertEqual(rows[0]["allocated_n_terminal_expansion_bp"], 210)
-        self.assertEqual(rows[0]["allocated_c_terminal_expansion_bp"], 190)
+        self.assertEqual(expanded.start, 219)
+        self.assertEqual(expanded.end, 765)
+        self.assertEqual(rows[0]["n_allocated_additional_bp"], 165)
+        self.assertEqual(rows[0]["c_allocated_additional_bp"], 281)
 
     def test_expansion_cap_and_proportional_rounding_preserve_gap(self) -> None:
         """Cap requests and floor the left proportional share deterministically."""
@@ -1467,8 +1681,8 @@ class HintStageTests(unittest.TestCase):
         by_id = {row["candidate_id"]: row for row in rows}
         # Available internal expansion is 101 bp; equal capped requests split
         # 50/51 with the deterministic remainder on the right.
-        self.assertEqual(by_id["left"]["allocated_c_terminal_expansion_bp"], 50)
-        self.assertEqual(by_id["right"]["allocated_n_terminal_expansion_bp"], 51)
+        self.assertEqual(by_id["left"]["c_allocated_additional_bp"], 50)
+        self.assertEqual(by_id["right"]["n_allocated_additional_bp"], 51)
         self.assertEqual(by_id["left"]["right_final_gap_bp"], 100)
         self.assertEqual(
             statistics["expansions_reduced_by_neighbor_competition"], 2
@@ -1682,8 +1896,8 @@ class HintStageTests(unittest.TestCase):
             "grp=record_key.parent4" in line for line in added_by_all
         ))
 
-    def test_all_members_still_drive_terminal_expansion_after_top_n(self) -> None:
-        """Use unselected parent termini without emitting their CDS children."""
+    def test_representative_parent_drives_expansion_after_top_n(self) -> None:
+        """Keep all support provenance but use one parent for both termini."""
         self.config["candidate_structure_hints"]["genicpart"]["enabled"] = True
         self.config["candidate_structure_hints"]["alignments"]["use"] = 1
         self.candidates["cand1"] = self.candidate(
@@ -1714,8 +1928,9 @@ class HintStageTests(unittest.TestCase):
         self.assertEqual(
             diagnostic["alignment_ids_used"], "c_complete;n_complete"
         )
-        self.assertEqual(diagnostic["missing_N_aa"], 0)
-        self.assertEqual(diagnostic["missing_C_aa"], 0)
+        self.assertEqual(diagnostic["missing_n_aa"], 0)
+        self.assertEqual(diagnostic["missing_c_aa"], 40)
+        self.assertEqual(diagnostic["representative_alignment_id"], "n_complete")
 
     def test_alignment_use_all_selects_every_parent(self) -> None:
         """Keep all independent parent groups without hidden hard filters."""

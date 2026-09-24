@@ -1,9 +1,14 @@
-# Stage 05 performs naming and export only. Relative paths resolve from this
-# YAML file. Update lookup.table and output.repository for the deployment.
+# Stage 05 resolves final genomic instances, then performs naming and export.
+# Relative paths resolve from this YAML file. Update lookup.table and
+# output.repository for the deployment.
 
 input:
-  # Canonical consolidated FASTA; run consolidate_instances.py first.
-  fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction/consolidated_final/final_HD_all.cleaned.faa
+  # Authoritative Stage-04 final FASTA. Protein sequences are never changed.
+  fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction/final/final_HD_all.faa
+  # Completed Stage-02 manifest used to recover each final candidate's selected
+  # genomic neighborhood. Complexity is counted from these neighborhoods, not
+  # from the number of final HD1/HD2 FASTA records.
+  candidates_manifest: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction/manifests/02_candidates.json
 
 lookup:
   # TSV mapping Stage-04 sample accessions to canonical strain names.
@@ -15,7 +20,7 @@ lookup:
 
 output:
   # External final-output repository. Stage 05 creates matAa/ and matAb/ here.
-  repository: ../../data/hd_gene_prediction/renamed_final
+  repository: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction/renamed_final
 
 execution:
   # Refuse to replace any installed Stage-05 output unless explicitly enabled.

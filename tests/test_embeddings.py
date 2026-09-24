@@ -14,7 +14,7 @@ import pytest
 import torch
 import yaml
 
-SCRIPT = Path(__file__).parents[1] / "src/embeddings/embed.py"
+SCRIPT = Path(__file__).parents[1] / "scripts/embeddings/generation/embed.py"
 SPEC = importlib.util.spec_from_file_location("embedding_stage", SCRIPT)
 assert SPEC and SPEC.loader
 STAGE = importlib.util.module_from_spec(SPEC)

@@ -30,14 +30,24 @@ candidate_structure_hints:
   alignment_aggregation:
     passing_alignments_only: true
     minimum_evidence_score: 0.3
-    minimum_query_coverage: 0.2
+    minimum_query_coverage: 0.3
     minimum_identity: 0.3
-    minimum_supporting_alignments: 1
   adaptive_expansion:
     enabled: true
+    # Reliable parent alignments are ranked using biological damage first,
+    # followed by this weighted identity/coverage composite. The weights are
+    # normalized inputs on the 0-1 scale and must sum to exactly 1.0.
+    terminal_estimation:
+      representative_weights:
+        identity: 0.5
+        query_coverage: 0.5
     base_boundary_uncertainty_bp: 30
-    n_terminal_intron_allowance_bp: 150
-    c_terminal_intron_allowance_bp: 100
+    # Smooth bounded genomic uncertainty as missing query fraction increases.
+    dynamic_intron_allowance:
+      shape: 2.5
+      maximum_bp: 550
+    # Absolute cap on projection distance from the representative alignment's
+    # own terminal CDS boundary—not distance added outside the candidate core.
     maximum_expansion_bp: 1500
   genicpart:
     enabled: true
@@ -50,10 +60,10 @@ candidate_structure_hints:
     fixed_score: null
   irpart:
     enabled: true
-    minimum_reliable_intergenic_gap_bp: 100
+    minimum_reliable_intergenic_gap_bp: 60
     emit_outer_irpart: true
     outer_intergenic_hint_size_bp: 100
-    minimum_hint_length_bp: 20
+    minimum_hint_length_bp: 30
 execution:
   total_cpus: null
   maximum_parallel_work_units: null

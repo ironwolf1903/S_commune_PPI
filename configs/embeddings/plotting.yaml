@@ -1,0 +1,51 @@
+inputs_file: analysis_inputs.yaml
+output_dir: ../../data/processed/embedding_analysis/plots
+overwrite: true
+formats: [png]
+
+plot_reductions:
+  pca2:
+    method: pca
+    dimensions: 2
+  
+  umap3:
+    method: umap
+    dimensions: 3
+    n_neighbors: 5
+    min_dist: 0.1
+    metric: cosine
+    random_state: 42
+  
+  umap2:
+    method: umap 
+    dimensions: 2
+    n_neighbors: 5
+    min_dist: 0.1
+    metric: cosine
+    random_state: 42
+  tsne2:
+    method: tsne
+    dimensions: 2
+    pre_pca_dimensions: 1024
+    perplexity: 30
+    random_state: 42
+
+# Optional: remove this mapping to make only biological-label plots.
+clustering_results:
+  hdbscan_native:
+    run_dir: ../../data/processed/embedding_analysis/clustering/hdbscan_native
+  hdbscan_pca50:
+    run_dir: ../../data/processed/embedding_analysis/clustering/hdbscan_pca50
+  hdbscan_umap30:
+    run_dir: ../../data/processed/embedding_analysis/clustering/hdbscan_umap30
+  hdbscan_umap10:
+    run_dir: ../../data/processed/embedding_analysis/clustering/hdbscan_umap10
+  fuzzy_umap10:
+    run_dir: ../../data/processed/embedding_analysis/clustering/fuzzy_umap10
+
+baseline:
+  method: permute_labels
+  repeats: 100
+  seed: 42
+  noise_policy: exclude
+

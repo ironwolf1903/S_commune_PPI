@@ -1,0 +1,34 @@
+inputs:
+  # FASTAs are combined in this order and aligned together in one MAFFT run.
+  fastas:
+  - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Coprinopsis_cinerea/matAa/mat_Aa_references.faa
+  - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Coprinopsis_cinerea/matAb/mat_Ab_references.faa
+  - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/predicted/Schizophyllum_commune/matAa/mat_Aa.renamed.faa
+  - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/predicted/Schizophyllum_commune/matAb/mat_Ab.renamed.faa
+  - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Schizophyllum_commune/matAa/mat_Aa_reference.faa
+  - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Schizophyllum_commune/matAb/mat_Ab_reference.faa
+
+output:
+  directory: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/processed/trees
+  prefix: hd_tree
+
+mafft:
+  executable: mafft
+  mode: auto
+
+iqtree:
+  executable: auto
+  model: LG+F+R5
+  bootstrap_replicates: 1000
+  alrt_replicates: 1000
+  threads: 20
+
+validation:
+  fail_on_duplicate_ids: true
+  minimum_sequences: 3
+
+execution:
+  overwrite: false
+
+logging:
+  level: INFO

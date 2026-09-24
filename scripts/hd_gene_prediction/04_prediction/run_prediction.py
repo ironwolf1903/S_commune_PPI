@@ -81,7 +81,7 @@ from hd_gene_prediction.common.summaries import semicolon_join  # noqa: E402
 
 LOGGER = logging.getLogger("hd_gene_prediction.04_prediction")
 STAGE_NAME = "04_prediction"
-STAGE_VERSION = "3.2"
+STAGE_VERSION = "4.0"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "pipeline": {"output_root": None},
@@ -146,10 +146,18 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "minimum_expanded_fraction_covered": 0.0,
         "maximum_internal_stop_codons": 0,
         "scoring_weights": {
-            "hint_support": 0.35,
-            "interpro_homeodomain": 0.35,
-            "n_terminal": 0.20,
-            "protein_length": 0.10,
+            "mat_Aa": {
+                "hint_support": 0.35,
+                "interpro_homeodomain": 0.35,
+                "n_terminal": 0.20,
+                "protein_length": 0.10,
+            },
+            "mat_Ab": {
+                "hint_support": 0.35,
+                "interpro_homeodomain": 0.35,
+                "n_terminal": 0.20,
+                "protein_length": 0.10,
+            },
         },
     },
     "final_collection": {
@@ -419,6 +427,9 @@ class AugustusPrediction:
     classification_flags: tuple[str, ...] = ()
     selected_candidate_id: str = ""
     selected_model: bool = False
+    original_sublocus: str = ""
+    inferred_sublocus: str = ""
+    reassigned_sublocus: bool = False
 
     @property
     def protein_length(self) -> int:
@@ -480,6 +491,8 @@ class CandidateModelSelection:
     candidate_core_end: int
     candidate_expanded_start: int
     candidate_expanded_end: int
+    original_sublocus: str = ""
+    inferred_sublocus: str = ""
     augustus_gene_id: str = ""
     augustus_transcript_id: str = ""
     prediction_id: str = ""
@@ -527,6 +540,10 @@ class CandidateModelSelection:
     n_terminal_raw: float = 0.0
     n_terminal_relative: float = 0.0
     protein_length_relative: float = 0.0
+    weight_hint_support: float = 0.0
+    weight_interpro_homeodomain: float = 0.0
+    weight_n_terminal: float = 0.0
+    weight_protein_length: float = 0.0
     interpro_profile_diagnostics: str = ""
     best_nterm_domain_bitscore: float | None = None
     best_nterm_domain_evalue: float | None = None
@@ -579,10 +596,11 @@ HMM_COLUMNS = (
     "target_coverage", "description", "qualifying", "rejection_reasons",
 )
 MODEL_SELECTION_COLUMNS = (
-    "sample", "locus", "record_key", "scaffold", "candidate_id",
+    "sample", "locus", "original_sublocus", "inferred_sublocus",
+    "record_key", "scaffold", "candidate_id",
     "candidate_strand", "candidate_core_start", "candidate_core_end",
     "candidate_expanded_start", "candidate_expanded_end",
-    "augustus_gene_id", "transcript_id", "prediction_id",
+    "augustus_gene_id", "gene_id", "transcript_id", "prediction_id",
     "transcript_strand", "transcript_start", "transcript_end",
     "augustus_probability", "eligible", "rejection_reason",
     "core_overlap_bp", "expanded_overlap_bp",
@@ -594,6 +612,7 @@ MODEL_SELECTION_COLUMNS = (
     "hd1_best_end", "hd1_n_accepted_hits", "hd2_best_bitscore",
     "hd2_best_evalue", "hd2_best_start", "hd2_best_end",
     "hd2_n_accepted_hits", "hd_bitscore_delta", "structural_hd_type",
+    "assigned_hd_type",
     "hd_classification_status", "hd_best_hits_overlap", "best_hd_start",
     "best_hd_end", "pre_hd_aa", "pre_hd_below_minimum",
     "bart_hd_domain_bitscore", "interpro_homeodomain_raw",
@@ -602,6 +621,8 @@ MODEL_SELECTION_COLUMNS = (
     "best_interpro_hd_end", "best_interpro_hd_profile",
     "n_terminal_metric_type", "n_terminal_profile_name", "n_terminal_raw",
     "n_terminal_relative", "protein_length_relative",
+    "weight_hint_support", "weight_interpro_homeodomain",
+    "weight_n_terminal", "weight_protein_length",
     "best_nterm_domain_bitscore", "best_nterm_domain_evalue",
     "best_nterm_start", "best_nterm_end", "nterm_n_accepted_hits",
     "final_score",
@@ -902,19 +923,21 @@ def load_config(path: Path) -> dict[str, Any]:
         selection, "maximum_internal_stop_codons",
         "candidate_selection.maximum_internal_stop_codons", 0,
     )
-    for key in (
-        "hint_support", "interpro_homeodomain", "n_terminal",
-        "protein_length",
-    ):
-        selection["scoring_weights"][key] = _require_number(
-            selection["scoring_weights"], key,
-            f"candidate_selection.scoring_weights.{key}", 0.0,
-        )
-    if not any(selection["scoring_weights"].values()):
-        raise PredictionConfigurationError(
-            "candidate_selection.scoring_weights must contain at least one "
-            "positive weight"
-        )
+    for locus in ("mat_Aa", "mat_Ab"):
+        weights = selection["scoring_weights"][locus]
+        for key in (
+            "hint_support", "interpro_homeodomain", "n_terminal",
+            "protein_length",
+        ):
+            weights[key] = _require_number(
+                weights, key,
+                f"candidate_selection.scoring_weights.{locus}.{key}", 0.0,
+            )
+        if not any(weights.values()):
+            raise PredictionConfigurationError(
+                f"candidate_selection.scoring_weights.{locus} must contain "
+                "at least one positive weight"
+            )
     final = config["final_collection"]
     if not isinstance(final["accepted_hd_types"], list) or not all(
         isinstance(value, str) for value in final["accepted_hd_types"]
@@ -1158,6 +1181,7 @@ def load_work_units(
                     "expanded_start_0based", "expanded_end_0based_exclusive",
                     "candidate_score", "associated_parent_alignment_ids",
                     "supporting_alignment_count",
+                    "original_sublocus", "inferred_sublocus",
                 ),
             ):
                 item = dict(row)
@@ -1857,7 +1881,9 @@ def interpro_profile_diagnostics(prediction: AugustusPrediction) -> str:
     return ";".join(parts)
 
 
-def n_terminal_metric(prediction: AugustusPrediction) -> tuple[str, float]:
+def n_terminal_metric(
+    prediction: AugustusPrediction, locus: str | None = None,
+) -> tuple[str, float]:
     """Return the locus-specific raw N-terminal ranking metric.
 
     Aa uses the structural-class-appropriate N-terminal HMM domain bit score;
@@ -1870,13 +1896,14 @@ def n_terminal_metric(prediction: AugustusPrediction) -> tuple[str, float]:
     Returns:
         Metric type and non-negative raw value.
     """
-    if prediction.locus == "mat_Aa":
+    effective_locus = locus or prediction.locus
+    if effective_locus == "mat_Aa":
         return (
             "aa_nterminal_hmm_bitscore",
             float(prediction.best_nterm_domain_bitscore or 0.0),
         )
     if prediction.best_interpro_hd_start is None:
-        return "pre_interpro_hd_aa", 0.0
+        return "pre_interpro_hd_unavailable", 0.0
     return (
         "pre_interpro_hd_aa",
         float(prediction.best_interpro_hd_start - 1),
@@ -1920,7 +1947,7 @@ def _major_selection_metrics(row: CandidateModelSelection) -> tuple[Any, ...]:
 
 
 def normalize_candidate_metrics(
-    rows: Sequence[CandidateModelSelection], weights: dict[str, float]
+    rows: Sequence[CandidateModelSelection], weights: dict[str, Any]
 ) -> None:
     """Normalize and score eligible sibling alternatives for one candidate.
 
@@ -1931,8 +1958,18 @@ def normalize_candidate_metrics(
 
     Args:
         rows: Eligible alternatives assigned uniquely to one candidate.
-        weights: Four validated non-negative ranking weights.
+        weights: Four validated non-negative ranking weights, or the complete
+            locus-keyed weight mapping. Accepting the latter keeps this helper
+            safe for diagnostics and tests without changing runtime scoring.
     """
+    if "mat_Aa" in weights or "mat_Ab" in weights:
+        loci = {row.inferred_sublocus or row.locus for row in rows}
+        if len(loci) != 1:
+            raise ValueError(
+                "Candidate-relative normalization requires one inferred "
+                f"sublocus, got {sorted(loci)}"
+            )
+        weights = weights[next(iter(loci))]
     maxima = {
         "interpro": max(
             (row.interpro_homeodomain_raw for row in rows), default=0.0
@@ -1944,6 +1981,10 @@ def normalize_candidate_metrics(
     }
     total_weight = sum(float(value) for value in weights.values())
     for row in rows:
+        row.weight_hint_support = float(weights["hint_support"])
+        row.weight_interpro_homeodomain = float(weights["interpro_homeodomain"])
+        row.weight_n_terminal = float(weights["n_terminal"])
+        row.weight_protein_length = float(weights["protein_length"])
         row.interpro_homeodomain_relative = (
             row.interpro_homeodomain_raw / maxima["interpro"]
             if maxima["interpro"] > 0 else 0.0
@@ -1974,6 +2015,7 @@ def select_candidate_models(
     unit: PredictionWorkUnit,
     config: dict[str, Any],
     classification_config: dict[str, Any] | None = None,
+    final_collection_config: dict[str, Any] | None = None,
 ) -> list[CandidateModelSelection]:
     """Filter, uniquely assign, and rank AUGUSTUS models per candidate.
 
@@ -1995,6 +2037,8 @@ def select_candidate_models(
     row_prediction: dict[int, AugustusPrediction] = {}
     row_candidate: dict[int, dict[str, Any]] = {}
     for candidate in unit.candidates:
+        inferred_sublocus = candidate.get("inferred_sublocus", unit.locus)
+        original_sublocus = candidate.get("original_sublocus", unit.locus)
         core = (candidate["core_start"], candidate["core_end"])
         expanded = (candidate["expanded_start"], candidate["expanded_end"])
         for prediction in predictions:
@@ -2041,14 +2085,41 @@ def select_candidate_models(
                     and classification_config["pre_hd_filter_mode"] == "require"
                 ):
                     reasons.append("pre_hd_below_minimum")
+            if final_collection_config:
+                if prediction.assigned_hd_type not in set(
+                    final_collection_config["accepted_hd_types"]
+                ):
+                    reasons.append("hd_type_not_accepted")
+                if prediction.protein_length < int(
+                    final_collection_config["minimum_protein_length_aa"]
+                ):
+                    reasons.append("protein_below_minimum_length")
+                if prediction.internal_stop_count > int(
+                    final_collection_config["maximum_internal_stop_codons"]
+                ):
+                    reasons.append("too_many_internal_stops")
+                if (
+                    final_collection_config["require_complete_start"]
+                    and not prediction.start_codon_complete
+                ):
+                    reasons.append("incomplete_start")
+                if (
+                    final_collection_config["require_complete_stop"]
+                    and not prediction.stop_codon_complete
+                ):
+                    reasons.append("incomplete_stop")
             relative_support = (
                 prediction.hint_support_percent / 100.0
                 if prediction.hint_support_percent is not None else 0.0
             )
-            nterm_type, nterm_raw = n_terminal_metric(prediction)
+            nterm_type, nterm_raw = n_terminal_metric(
+                prediction, inferred_sublocus
+            )
             row = CandidateModelSelection(
                 sample=unit.sample,
-                locus=unit.locus,
+                locus=inferred_sublocus,
+                original_sublocus=original_sublocus,
+                inferred_sublocus=inferred_sublocus,
                 record_key=unit.record_key,
                 scaffold=candidate["scaffold"],
                 candidate_id=candidate["candidate_id"],
@@ -2156,7 +2227,10 @@ def select_candidate_models(
         ]
         # Only eligible, uniquely assigned siblings define candidate-relative
         # maxima; rejected alternatives cannot distort the four-term score.
-        normalize_candidate_metrics(candidate_rows, config["scoring_weights"])
+        inferred_sublocus = candidate.get("inferred_sublocus", unit.locus)
+        normalize_candidate_metrics(
+            candidate_rows, config["scoring_weights"][inferred_sublocus]
+        )
         candidate_rows.sort(
             key=lambda row: _selection_rank_key(
                 row, row_prediction[id(row)]
@@ -2169,6 +2243,12 @@ def select_candidate_models(
             winner.selected_final = True
             prediction = row_prediction[id(winner)]
             prediction.selected_candidate_id = winner.candidate_id
+            prediction.locus = winner.inferred_sublocus
+            prediction.original_sublocus = winner.original_sublocus
+            prediction.inferred_sublocus = winner.inferred_sublocus
+            prediction.reassigned_sublocus = (
+                winner.original_sublocus != winner.inferred_sublocus
+            )
             prediction.selected_model = True
             prediction.associated_candidate_ids = (winner.candidate_id,)
             prediction.association_status = "selected_for_candidate"
@@ -2183,7 +2263,9 @@ def select_candidate_models(
         else:
             rows.append(CandidateModelSelection(
                 sample=unit.sample,
-                locus=unit.locus,
+                locus=inferred_sublocus,
+                original_sublocus=candidate.get("original_sublocus", unit.locus),
+                inferred_sublocus=inferred_sublocus,
                 record_key=unit.record_key,
                 scaffold=candidate["scaffold"],
                 candidate_id=candidate["candidate_id"],
@@ -2611,6 +2693,9 @@ def fasta_header(prediction: AugustusPrediction) -> str:
         "source=augustus",
         f"sample={prediction.sample}",
         f"locus={prediction.locus}",
+        f"original_sublocus={prediction.original_sublocus or prediction.locus}",
+        f"inferred_sublocus={prediction.inferred_sublocus or prediction.locus}",
+        f"reassigned={str(prediction.reassigned_sublocus).lower()}",
         f"contig={prediction.scaffold}",
         f"work_unit_id={prediction.record_key}",
         f"hd_type={prediction.assigned_hd_type}",
@@ -2709,7 +2794,9 @@ def model_selection_row(selection: CandidateModelSelection) -> dict[str, Any]:
     """Convert one candidate-alternative decision to a TSV-ready mapping."""
     values = asdict(selection)
     values["transcript_id"] = selection.augustus_transcript_id
+    values["gene_id"] = selection.augustus_gene_id
     values["selected"] = selection.selected_final
+    values["assigned_hd_type"] = selection.structural_hd_type
     row = {column: values.get(column) for column in MODEL_SELECTION_COLUMNS}
     for key in (
         "eligible", "reaches_left_core_boundary",
@@ -2794,19 +2881,19 @@ def write_parsed_record_outputs(
         else:
             path.unlink(missing_ok=True)
     tables = {
-        # This is the sole per-record alternatives/metrics table. Parsed HMM
-        # domain rows are summarized here rather than persisted separately.
         "candidate_model_ranking.tsv": (
             MODEL_SELECTION_COLUMNS,
-            [model_selection_row(item) for item in result.model_selections],
+            [model_selection_row(item) for item in result.model_selections if item.eligible],
+        ),
+        "candidate_model_rejections.tsv": (
+            MODEL_SELECTION_COLUMNS,
+            [model_selection_row(item) for item in result.model_selections if not item.eligible],
         ),
     }
     for filename, (columns, rows) in tables.items():
-        path = directory / filename
-        if rows:
-            atomic_write_tsv(path, columns, rows)
-        else:
-            path.unlink(missing_ok=True)
+        # Empty tables remain explicit schema-bearing stage products. This is
+        # important for skipped/no-prediction records and downstream auditing.
+        atomic_write_tsv(directory / filename, columns, rows)
 
 
 def process_work_unit(
@@ -2954,14 +3041,14 @@ def process_work_unit(
                         config["hmmer"]["aa_nterminal"]
                         [prediction.assigned_hd_type]["hmm"]
                     ).stem
-                    if prediction.locus == "mat_Aa"
-                    and prediction.assigned_hd_type in {"HD1", "HD2"}
+                    if prediction.assigned_hd_type in {"HD1", "HD2"}
                     else None
                 ),
             )
         model_selections = select_candidate_models(
             predictions, unit, config["candidate_selection"],
             config["classification"],
+            config["final_collection"],
         )
         for prediction in predictions:
             collect_prediction(prediction, config["final_collection"])
@@ -3133,7 +3220,8 @@ def write_status(
     expected_names = (
         "augustus.gff3", "augustus.log", "augustus.alternatives.gff3",
         "augustus.selected.gff3", "proteins.faa", "proteins.selected.faa", "cds.fna",
-        "candidate_model_ranking.tsv", "final_HD.faa", "final_HD.gff3",
+        "candidate_model_ranking.tsv", "candidate_model_rejections.tsv",
+        "final_HD.faa", "final_HD.gff3",
     )
     required = [directory / name for name in expected_names if (directory / name).is_file()]
     outputs = {
@@ -3303,11 +3391,19 @@ def aggregate_outputs(
             row.augustus_transcript_id,
         ),
     )
+    ranked_models = [item for item in model_selections if item.eligible]
+    rejected_models = [item for item in model_selections if not item.eligible]
     ranking_path = pipeline_paths.summaries / "candidate_model_ranking.tsv"
     atomic_write_tsv(
         ranking_path,
         MODEL_SELECTION_COLUMNS,
-        [model_selection_row(item) for item in model_selections],
+        [model_selection_row(item) for item in ranked_models],
+    )
+    rejection_path = pipeline_paths.summaries / "candidate_model_rejections.tsv"
+    atomic_write_tsv(
+        rejection_path,
+        MODEL_SELECTION_COLUMNS,
+        [model_selection_row(item) for item in rejected_models],
     )
     prediction_by_id = {item.prediction_id: item for item in predictions}
     ambiguity_columns = (
@@ -3606,6 +3702,7 @@ def aggregate_outputs(
             pipeline_paths.summaries / "skipped_work_units.tsv",
             pipeline_paths.summaries / "failed_work_units.tsv",
             ranking_path,
+            rejection_path,
             ambiguity_path,
         ]
         + [pipeline_paths.final / name for name in final_outputs],

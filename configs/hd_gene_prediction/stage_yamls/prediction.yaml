@@ -1,15 +1,15 @@
 # Example stage-04 configuration. Relative paths resolve from this file.
 pipeline:
-  output_root: ../../data/hd_gene_prediction
+  output_root: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction
 upstream:
-  hints_manifest: ../../data/hd_gene_prediction/manifests/03_hints.json
+  hints_manifest: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction/manifests/03_hints.json
   verify_hashes: true
 
 augustus:
   executable: augustus  # Resolve augustus from AUGUSTUS_ENV or PATH.
   environment_variable: AUGUSTUS_ENV
   species: Schco3
-  extrinsic_config: extrinsic.miniprot.scoreclasses.cfg
+  extrinsic_config: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/configs/hd_gene_prediction/augustus_ext/extrinsic.miniprot.scoreclasses.cfg
   # Generate evidence-derived alternatives, then rank them per candidate.
   alternatives_from_evidence: true
   predict_utr: false
@@ -34,19 +34,19 @@ hmmer:
     aggregation: max
     profiles:
       pfam_homeodomain_raw:
-        hmm: ../../hmmer/hmms/component/Homeodomain/Homeodomain_PF00046.hmm
+        hmm: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/Homeodomain_PF00046.hmm
         threshold_mode: cut_ga
         maximum_domain_evalue: null
       pfam_kn_homeodomain:
-        hmm: ../../hmmer/hmms/component/Homeodomain/KN_Homeodomain_PF05920.hmm
+        hmm: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/KN_Homeodomain_PF05920.hmm
         threshold_mode: cut_ga
         maximum_domain_evalue: null
       cath_homeodomain_like:
-        hmm: ../../hmmer/hmms/component/Homeodomain/Homeodomain_like_G3DSA_1.10.10.60.hmm
+        hmm: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/Homeodomain_like_G3DSA_1.10.10.60.hmm
         threshold_mode: evalue
         maximum_domain_evalue: 1.0e-5
       superfamily_homeodomain_like:
-        hmm: ../../hmmer/hmms/component/Homeodomain/superfam_SSF46689.hmm
+        hmm: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/superfam_SSF46689.hmm
         threshold_mode: evalue
         maximum_domain_evalue: 1.0e-5
   # Aa HD1 uses Z and Aa HD2 uses Y after Bart classification. Ab does not
@@ -54,11 +54,11 @@ hmmer:
   # accepted InterPro homeodomain.
   aa_nterminal:
     HD1:
-      hmm: ../../hmmer/hmms/component/Z_protein_n_term/PF12731.hmm
+      hmm: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Z_protein_n_term/PF12731.hmm
       threshold_mode: cut_ga
       maximum_domain_evalue: null
     HD2:
-      hmm: ../../hmmer/hmms/component/Y_protein_n_term/PF04611.hmm
+      hmm: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Y_protein_n_term/PF04611.hmm
       threshold_mode: cut_ga
       maximum_domain_evalue: null
   cpu_per_model: 1
@@ -99,10 +99,16 @@ candidate_selection:
   # H is already 0..1. InterPro, N-terminal evidence, and protein length are
   # normalized only among eligible alternatives for the same candidate.
   scoring_weights:
-    hint_support: 0.35
-    interpro_homeodomain: 0.35
-    n_terminal: 0.20
-    protein_length: 0.10
+    mat_Aa:
+      hint_support: 0.25
+      interpro_homeodomain: 0.30
+      n_terminal: 0.35
+      protein_length: 0.5
+    mat_Ab:
+      hint_support: 0.35
+      interpro_homeodomain: 0.30
+      n_terminal: 0.20
+      protein_length: 0.15
 
 final_collection:
   # These existing biological collection rules run after candidate selection.

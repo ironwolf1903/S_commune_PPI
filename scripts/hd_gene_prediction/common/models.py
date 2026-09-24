@@ -284,6 +284,9 @@ class GeneCandidate:
     minimum_frameshifts: int | None
     minimum_stop_codons: int | None
     candidate_flags: tuple[str, ...] = ()
+    original_sublocus: str = ""
+    inferred_sublocus: str = ""
+    reassigned: bool = False
 
 
 @dataclass(frozen=True)
@@ -345,6 +348,9 @@ class CandidateNeighborhood:
     selection_policy: str = "unselected"
     selection_reason: str = "not_evaluated"
     neighborhood_flags: tuple[str, ...] = ()
+    original_sublocus: str = ""
+    inferred_sublocus: str = ""
+    reassigned: bool = False
 
 
 @dataclass(frozen=True)
@@ -387,6 +393,7 @@ class CandidateWorkUnitResult:
     alerts: list[dict[str, Any]] = field(default_factory=list)
     error: str | None = None
     reused: bool = False
+    sublocus_reassignments: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

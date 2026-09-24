@@ -24,7 +24,6 @@ import json
 import logging
 import math
 import re
-import sys
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,11 +32,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 import pandas as pd
 
-EMBEDDINGS_DIR = Path(__file__).resolve().parents[1]
-if str(EMBEDDINGS_DIR) not in sys.path:
-    sys.path.insert(0, str(EMBEDDINGS_DIR))
-
-from S_commune_PPI.scripts.embeddings.analysis.analysis_common import (  # noqa: E402
+from scripts.embeddings.analysis.analysis_common import (
     AnalysisData,
     ConfigError,
     InputDataset,

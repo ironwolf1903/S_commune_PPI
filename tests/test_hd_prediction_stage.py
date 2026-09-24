@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import csv
 import importlib.util
 import json
 import os
@@ -13,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-SRC = Path(__file__).parents[1] / "src"
+SRC = Path(__file__).parents[1] / "scripts"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
@@ -183,17 +184,26 @@ class FinalPredictionStageTests(unittest.TestCase):
 
     def test_production_prediction_yaml_loads_strictly(self) -> None:
         """Keep production schema synchronized and reject obsolete sections."""
-        path = SRC.parents[0] / "configs/hd_gene_prediction/prediction.yaml"
+        path = (
+            SRC.parents[0]
+            / "configs/hd_gene_prediction/stage_yamls/prediction.yaml"
+        )
         loaded = STAGE.load_config(path)
         self.assertIs(loaded["augustus"]["alternatives_from_evidence"], True)
         self.assertIn("candidate_selection", loaded)
         self.assertNotIn("protein_signatures", loaded)
-        self.assertEqual(loaded["candidate_selection"]["scoring_weights"], {
-            "hint_support": 0.35,
-            "interpro_homeodomain": 0.35,
-            "n_terminal": 0.2,
-            "protein_length": 0.1,
-        })
+        expected = {
+            "hint_support": 0.35, "interpro_homeodomain": 0.35,
+            "n_terminal": 0.2, "protein_length": 0.1,
+        }
+        self.assertEqual(
+            loaded["candidate_selection"]["scoring_weights"]["mat_Aa"],
+            expected,
+        )
+        self.assertEqual(
+            loaded["candidate_selection"]["scoring_weights"]["mat_Ab"],
+            expected,
+        )
         payload = STAGE.yaml.safe_load(path.read_text(encoding="utf-8"))
         payload["association"] = {"minimum_overlap_bp": 1}
         invalid = self.root / "prediction.invalid.yaml"
@@ -205,7 +215,10 @@ class FinalPredictionStageTests(unittest.TestCase):
 
     def test_alternatives_boolean_and_owned_command_options_are_strict(self) -> None:
         """Reject truthy strings and duplicate stage-owned AUGUSTUS options."""
-        production = SRC.parents[0] / "configs/hd_gene_prediction/prediction.yaml"
+        production = (
+            SRC.parents[0]
+            / "configs/hd_gene_prediction/stage_yamls/prediction.yaml"
+        )
         base = STAGE.yaml.safe_load(production.read_text(encoding="utf-8"))
         invalid_cases = (
             (
@@ -251,7 +264,10 @@ class FinalPredictionStageTests(unittest.TestCase):
 
     def test_clean_scoring_schema_rejects_obsolete_and_invalid_weights(self) -> None:
         """Reject deleted signature keys and require four non-negative weights."""
-        production = SRC.parents[0] / "configs/hd_gene_prediction/prediction.yaml"
+        production = (
+            SRC.parents[0]
+            / "configs/hd_gene_prediction/stage_yamls/prediction.yaml"
+        )
         base = STAGE.yaml.safe_load(production.read_text(encoding="utf-8"))
         obsolete = copy.deepcopy(base)
         obsolete["protein_signatures"] = {"profiles": {}}
@@ -266,7 +282,7 @@ class FinalPredictionStageTests(unittest.TestCase):
         for value in (-0.1, None, "0.4"):
             with self.subTest(value=value):
                 invalid = copy.deepcopy(base)
-                invalid["candidate_selection"]["scoring_weights"][
+                invalid["candidate_selection"]["scoring_weights"]["mat_Aa"][
                     "hint_support"
                 ] = value
                 path = self.root / f"invalid-weight-{value}.yaml"
@@ -301,9 +317,11 @@ class FinalPredictionStageTests(unittest.TestCase):
     def test_ranking_table_exposes_only_transparent_scoring_terms(self) -> None:
         """Publish the four raw/relative metrics without old composite clutter."""
         required = {
-            "candidate_id", "transcript_id", "eligible", "rejection_reason",
+            "candidate_id", "gene_id", "transcript_id", "eligible",
+            "rejection_reason",
             "hint_support_percent", "relative_hint_support",
-            "structural_hd_type", "bart_hd_domain_bitscore",
+            "structural_hd_type", "assigned_hd_type",
+            "bart_hd_domain_bitscore",
             "interpro_homeodomain_raw", "interpro_homeodomain_relative",
             "interpro_profile_diagnostics", "n_terminal_metric_type",
             "best_interpro_hd_bitscore", "best_interpro_hd_start",
@@ -667,7 +685,7 @@ class FinalPredictionStageTests(unittest.TestCase):
         prediction.best_interpro_hd_start = None
         self.assertEqual(
             STAGE.n_terminal_metric(prediction),
-            ("pre_interpro_hd_aa", 0.0),
+            ("pre_interpro_hd_unavailable", 0.0),
         )
         rows = []
         for identifier, pre_hd in (("a", 100), ("b", 50)):
@@ -778,6 +796,94 @@ class FinalPredictionStageTests(unittest.TestCase):
         self.assertEqual(by_id["valid"].n_terminal_relative, 1.0)
         self.assertEqual(by_id["valid"].protein_length_relative, 1.0)
         self.assertTrue(by_id["valid"].selected_final)
+
+    def test_final_eligibility_precedes_ranking_and_outputs_are_separate(self) -> None:
+        """Reject an otherwise strong short model before scoring its sibling."""
+        valid = self.prediction("valid", protein="M" * 120)
+        valid.assigned_hd_type = "HD1"
+        valid.hint_support_percent = 30
+        valid.interpro_homeodomain_raw = 30
+        valid.best_nterm_domain_bitscore = 30
+        short = self.prediction("short", protein="M" * 20)
+        short.assigned_hd_type = "HD1"
+        short.hint_support_percent = 100
+        short.interpro_homeodomain_raw = 1000
+        short.best_nterm_domain_bitscore = 1000
+        rows = STAGE.select_candidate_models(
+            [short, valid], self.unit,
+            self.config["candidate_selection"], self.config["classification"],
+            self.config["final_collection"],
+        )
+        by_id = {row.prediction_id: row for row in rows if row.prediction_id}
+        self.assertFalse(by_id["short"].eligible)
+        self.assertIn("protein_below_minimum_length", by_id["short"].rejection_reason)
+        self.assertIsNone(by_id["short"].selected_rank)
+        self.assertTrue(by_id["valid"].eligible)
+        self.assertEqual(by_id["valid"].selected_rank, 1)
+        self.assertTrue(by_id["valid"].selected_final)
+        self.assertEqual(by_id["valid"].interpro_homeodomain_relative, 1.0)
+
+        directory = self.root / "separated"
+        directory.mkdir()
+        result = STAGE.PredictionWorkUnitResult(
+            "record_key", "completed", "hints", [short, valid],
+            model_selections=rows,
+        )
+        STAGE.write_parsed_record_outputs(directory, result)
+        with (directory / "candidate_model_ranking.tsv").open(
+            encoding="utf-8", newline=""
+        ) as handle:
+            ranked = list(csv.DictReader(handle, delimiter="\t"))
+        with (directory / "candidate_model_rejections.tsv").open(
+            encoding="utf-8", newline=""
+        ) as handle:
+            rejected = list(csv.DictReader(handle, delimiter="\t"))
+        self.assertEqual([row["prediction_id"] for row in ranked], ["valid"])
+        self.assertIn("short", [row["prediction_id"] for row in rejected])
+        self.assertTrue(all(row["selected_rank"] for row in ranked))
+
+    def test_inferred_sublocus_selects_aa_or_ab_weight_block(self) -> None:
+        """Use reconciled candidate locus rather than extraction directory."""
+        weights = self.config["candidate_selection"]["scoring_weights"]
+        weights["mat_Aa"] = {
+            "hint_support": 1.0, "interpro_homeodomain": 0.0,
+            "n_terminal": 0.0, "protein_length": 0.0,
+        }
+        weights["mat_Ab"] = {
+            "hint_support": 0.0, "interpro_homeodomain": 0.0,
+            "n_terminal": 0.0, "protein_length": 1.0,
+        }
+        high_hint = self.prediction("high_hint", protein="M" * 120)
+        high_hint.hint_support_percent = 90
+        long_model = self.prediction("long", protein="M" * 200)
+        long_model.hint_support_percent = 10
+        candidate = dict(self.unit.candidates[0])
+        candidate.update({
+            "original_sublocus": "mat_Ab", "inferred_sublocus": "mat_Aa",
+        })
+        rows = STAGE.select_candidate_models(
+            [long_model, high_hint],
+            self.unit_with_candidates((candidate,)),
+            self.config["candidate_selection"],
+        )
+        winner = next(row for row in rows if row.selected_final)
+        self.assertEqual(winner.prediction_id, "high_hint")
+        self.assertEqual(winner.original_sublocus, "mat_Ab")
+        self.assertEqual(winner.inferred_sublocus, "mat_Aa")
+        self.assertEqual(winner.weight_hint_support, 1.0)
+        self.assertEqual(winner.weight_protein_length, 0.0)
+
+        candidate["inferred_sublocus"] = "mat_Ab"
+        for prediction in (high_hint, long_model):
+            prediction.selected_model = False
+        rows = STAGE.select_candidate_models(
+            [long_model, high_hint],
+            self.unit_with_candidates((candidate,)),
+            self.config["candidate_selection"],
+        )
+        winner = next(row for row in rows if row.selected_final)
+        self.assertEqual(winner.prediction_id, "long")
+        self.assertEqual(winner.weight_protein_length, 1.0)
 
     def test_candidate_selection_rejects_wrong_strand_and_nonoverlap(self) -> None:
         """Apply hard candidate eligibility before probability ranking."""

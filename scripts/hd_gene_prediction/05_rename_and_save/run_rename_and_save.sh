@@ -6,21 +6,21 @@
 #SBATCH --mem-per-cpu=2048M
 #SBATCH --time=00:15:00
 #SBATCH --job-name=hd_rename_save
-#SBATCH --output=SLURM_outs/hd_rename_save_%j.out
+#SBATCH --output=SLURM/gene_prediction/rename_save_%j.out
 #SBATCH --mail-type=NONE
 
 set -euo pipefail
 
-# Stage 05 only validates, renames, and exports the final Stage-04 proteins.
+# Stage 05 resolves genomic instances, then renames and exports Stage-04 proteins.
 # Submit with:
-#   sbatch src/hd_gene_prediction/05_rename_and_save/run_rename_and_save.sh
+#   sbatch scripts/hd_gene_prediction/05_rename_and_save/run_rename_and_save.sh
 
 if [[ $# -ne 0 ]]; then
     echo "run_rename_and_save.sh accepts no arguments." >&2
     exit 2
 fi
 
-ENV_FILE="/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/src/configuration/env.sh"
+ENV_FILE="/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/scripts/configuration/env.sh"
 if [[ ! -f "${ENV_FILE}" ]]; then
     echo "Required environment file not found: ${ENV_FILE}" >&2
     exit 1
@@ -42,7 +42,7 @@ else
 fi
 
 CONFIG_PATH="${PROJECT_ROOT}/configs/hd_gene_prediction/stage_yamls/rename_and_save.yaml"
-PYTHON_SCRIPT="${PROJECT_ROOT}/src/hd_gene_prediction/05_rename_and_save/run_rename_and_save.py"
+PYTHON_SCRIPT="${PROJECT_ROOT}/scripts/hd_gene_prediction/05_rename_and_save/run_rename_and_save.py"
 
 for required_file in "${CONFIG_PATH}" "${PYTHON_SCRIPT}"; do
     if [[ ! -f "${required_file}" ]]; then

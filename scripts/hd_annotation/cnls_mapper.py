@@ -20,12 +20,20 @@ from urllib.request import Request, urlopen
 
 from .config import CNLSMapperConfig
 from .fasta import ProteinRecord
-from bs4 import BeautifulSoup
 LOGGER = logging.getLogger(__name__)
 
 SOURCE_NAME = "cNLS_Mapper"
 MAX_SNIPPET_CHARS = 500
 CNLS_SUMMARY_COLUMNS = [
+    "cnls_monopartite_present",
+    "cnls_monopartite_best_score",
+    "cnls_monopartite_regions",
+    "cnls_monopartite_hit_count",
+    "cnls_bipartite_present",
+    "cnls_bipartite_best_score",
+    "cnls_bipartite_regions",
+    "cnls_bipartite_hit_count",
+    "cnls_category",
     "has_classical_nls",
     "has_bipartite_nls",
     "has_monopartite_nls",
@@ -168,6 +176,15 @@ def disabled_columns() -> dict[str, object]:
     """Columns used when the optional web-server prediction stage was not run."""
 
     return {
+        "cnls_monopartite_present": None,
+        "cnls_monopartite_best_score": None,
+        "cnls_monopartite_regions": "",
+        "cnls_monopartite_hit_count": 0,
+        "cnls_bipartite_present": None,
+        "cnls_bipartite_best_score": None,
+        "cnls_bipartite_regions": "",
+        "cnls_bipartite_hit_count": 0,
+        "cnls_category": "not_run",
         "has_classical_nls": None,
         "has_bipartite_nls": None,
         "has_monopartite_nls": None,
@@ -184,6 +201,15 @@ def disabled_columns() -> dict[str, object]:
 
 def no_hit_columns() -> dict[str, object]:
     return {
+        "cnls_monopartite_present": False,
+        "cnls_monopartite_best_score": None,
+        "cnls_monopartite_regions": "",
+        "cnls_monopartite_hit_count": 0,
+        "cnls_bipartite_present": False,
+        "cnls_bipartite_best_score": None,
+        "cnls_bipartite_regions": "",
+        "cnls_bipartite_hit_count": 0,
+        "cnls_category": "none",
         "has_classical_nls": False,
         "has_bipartite_nls": False,
         "has_monopartite_nls": False,
@@ -207,6 +233,11 @@ def run_cnls_mapper(
     """Run or parse cNLS Mapper results and return final-summary columns by protein key."""
 
     mapped_records = _mapped_records(records)
+    if cnls_mapper.precomputed_html_dir is not None and not cnls_mapper.precomputed_html_dir.is_dir():
+        raise FileNotFoundError(
+            "Configured cNLS Mapper precomputed HTML directory does not exist: "
+            f"{cnls_mapper.precomputed_html_dir}"
+        )
     html_dir.mkdir(parents=True, exist_ok=True)
     summary_dir.mkdir(parents=True, exist_ok=True)
     _write_rows(summary_dir / "cnls_id_mapping.tsv", MAPPING_COLUMNS, _mapping_rows(mapped_records))
@@ -227,7 +258,16 @@ def run_cnls_mapper(
             continue
 
         fetched_from_server = False
-        if cnls_mapper.reuse_existing and html_path.exists():
+        precomputed_path = (
+            cnls_mapper.precomputed_html_dir / html_path.name
+            if cnls_mapper.precomputed_html_dir is not None
+            else None
+        )
+        if precomputed_path is not None and precomputed_path.exists():
+            html_text = precomputed_path.read_text(encoding="utf-8", errors="replace")
+            fetch_result = _FetchResult(html=html_text, attempts=0)
+            LOGGER.info("Using precomputed cNLS Mapper HTML: %s", precomputed_path)
+        elif cnls_mapper.reuse_existing and html_path.exists():
             html_text = html_path.read_text(encoding="utf-8", errors="replace")
             fetch_result = _FetchResult(html=html_text, attempts=0)
             LOGGER.info("Reusing cached cNLS Mapper HTML: %s", html_path)
@@ -238,6 +278,12 @@ def run_cnls_mapper(
                 html_path.write_text(fetch_result.html, encoding="utf-8")
 
         if fetch_result.error_message and not fetch_result.html:
+            LOGGER.error(
+                "cNLS Mapper failed for %s (%s): %s; other annotation stages remain intact.",
+                record.protein_id,
+                record.input_name,
+                fetch_result.error_message,
+            )
             errors.append(
                 _error_row(
                     mapped,
@@ -494,12 +540,11 @@ def _parse_hits_from_text(text: str, cnls_id: str, original_protein_id: str, inp
     return hits
 
 def _parse_hits_from_html(html_text: str, cnls_id: str, original_protein_id: str, input_name: str) -> list[CNLSHit]:
-    soup = BeautifulSoup(html_text, "html.parser")
     hits: list[CNLSHit] = []
     seen: set[tuple[str, int, int, float, str]] = set()
 
-    for table in soup.find_all("table"):
-        header_text = table.get_text(" ", strip=True).lower()
+    for table_html in re.findall(r"(?is)<table\b[^>]*>(.*?)</table>", html_text or ""):
+        header_text = _html_to_text(table_html).replace("\n", " ").lower()
 
         if "predicted monopartite nls" in header_text:
             nls_type = "monopartite"
@@ -508,18 +553,18 @@ def _parse_hits_from_html(html_text: str, cnls_id: str, original_protein_id: str
         else:
             continue
 
-        rows = table.find_all("tr")
+        rows = re.findall(r"(?is)<tr\b[^>]*>(.*?)</tr>", table_html)
         if len(rows) < 3:
             continue
 
         data_row = rows[-1]
-        cells = data_row.find_all("td")
+        cells = re.findall(r"(?is)<td\b[^>]*>(.*?)</td>", data_row)
         if len(cells) < 3:
             continue
 
-        positions = [_clean_code_text(code.get_text()) for code in cells[0].find_all("code")]
-        sequences = [_clean_code_text(code.get_text()) for code in cells[1].find_all("code")]
-        scores = [_clean_code_text(code.get_text()) for code in cells[2].find_all("code")]
+        positions = [_clean_code_text(_html_to_text(code)) for code in re.findall(r"(?is)<code\b[^>]*>(.*?)</code>", cells[0])]
+        sequences = [_clean_code_text(_html_to_text(code)) for code in re.findall(r"(?is)<code\b[^>]*>(.*?)</code>", cells[1])]
+        scores = [_clean_code_text(_html_to_text(code)) for code in re.findall(r"(?is)<code\b[^>]*>(.*?)</code>", cells[2])]
 
         positions = [p for p in positions if p]
         sequences = [s for s in sequences if s]
@@ -794,6 +839,19 @@ def _summary_columns_by_key(
         monopartite = [region for region in regions if region["type"] == "monopartite"]
         best_score = max((float(region["best_score"]) for region in regions), default=None)
         by_key[key] = {
+            "cnls_monopartite_present": bool(monopartite),
+            "cnls_monopartite_best_score": max(
+                (float(region["best_score"]) for region in monopartite), default=None
+            ),
+            "cnls_monopartite_regions": _format_summary_regions(monopartite),
+            "cnls_monopartite_hit_count": len(monopartite),
+            "cnls_bipartite_present": bool(bipartite),
+            "cnls_bipartite_best_score": max(
+                (float(region["best_score"]) for region in bipartite), default=None
+            ),
+            "cnls_bipartite_regions": _format_summary_regions(bipartite),
+            "cnls_bipartite_hit_count": len(bipartite),
+            "cnls_category": _cnls_category(bool(monopartite), bool(bipartite)),
             "has_classical_nls": bool(regions),
             "has_bipartite_nls": bool(bipartite),
             "has_monopartite_nls": bool(monopartite),
@@ -810,6 +868,20 @@ def _summary_columns_by_key(
     for key, raw_count in raw_counts.items():
         by_key.setdefault(key, no_hit_columns())["classical_nls_count_raw"] = raw_count
     return by_key
+
+
+def _format_summary_regions(regions: Iterable[dict[str, object]]) -> str:
+    return ";".join(f"{region['start']}-{region['end']}" for region in regions)
+
+
+def _cnls_category(monopartite: bool, bipartite: bool) -> str:
+    if monopartite and bipartite:
+        return "both"
+    if monopartite:
+        return "monopartite_only"
+    if bipartite:
+        return "bipartite_only"
+    return "none"
 
 
 def _region_payload(hit: CNLSMergedHit) -> dict[str, object]:
@@ -860,26 +932,28 @@ def _snippet(value: str) -> str:
     return value[: MAX_SNIPPET_CHARS - 3] + "..."
 
 def _has_empty_cnls_result_tables(html_text: str) -> bool:
-    soup = BeautifulSoup(html_text or "", "html.parser")
     found_prediction_table = False
 
-    for table in soup.find_all("table"):
-        header_text = table.get_text(" ", strip=True).lower()
+    for table_html in re.findall(r"(?is)<table\b[^>]*>(.*?)</table>", html_text or ""):
+        header_text = _html_to_text(table_html).replace("\n", " ").lower()
 
         if "predicted monopartite nls" not in header_text and "predicted bipartite nls" not in header_text:
             continue
 
         found_prediction_table = True
-        rows = table.find_all("tr")
+        rows = re.findall(r"(?is)<tr\b[^>]*>(.*?)</tr>", table_html)
         if len(rows) < 3:
             continue
 
         data_row = rows[-1]
-        cells = data_row.find_all("td")
+        cells = re.findall(r"(?is)<td\b[^>]*>(.*?)</td>", data_row)
         if len(cells) < 3:
             continue
 
-        codes = [_clean_code_text(code.get_text()) for code in data_row.find_all("code")]
+        codes = [
+            _clean_code_text(_html_to_text(code))
+            for code in re.findall(r"(?is)<code\b[^>]*>(.*?)</code>", data_row)
+        ]
         codes = [code for code in codes if code]
 
         if codes:

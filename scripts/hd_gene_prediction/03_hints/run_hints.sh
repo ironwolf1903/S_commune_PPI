@@ -7,16 +7,16 @@
 #SBATCH --mail-type=NONE
 #SBATCH --mem-per-cpu=2048M
 #SBATCH --time=00:30:00
-#SBATCH --output=SLURM_outs/hd_prediction_hints_%j.out
+#SBATCH --output=SLURM/gene_prediction/hints_%j.out
 set -euo pipefail
 
 # Stage 03: generate AUGUSTUS-compatible protein hints.
 #
 # Submit directly with:
-#   sbatch src/hd_gene_prediction/03_hints/run_hints.sh
+#   sbatch scripts/hd_gene_prediction/03_hints/run_hints.sh
 #
 # This wrapper accepts no arguments and reads the fixed configuration
-# configs/hd_gene_prediction/hints.yaml. Stage 02 must have completed and
+# configs/hd_gene_prediction/stage_yamls/hints.yaml. Stage 02 must have completed and
 # produced a valid authoritative manifest. This stage runs no external gene
 # prediction tool and creates no windows or FASTA subsequences.
 
@@ -25,7 +25,7 @@ if [[ $# -ne 0 ]]; then
     exit 2
 fi
 
-ENV_FILE="/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/src/configuration/env.sh"
+ENV_FILE="/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/scripts/configuration/env.sh"
 
 if [[ ! -f "${ENV_FILE}" ]]; then
     echo "Required environment file not found: ${ENV_FILE}" >&2
@@ -47,13 +47,13 @@ else
     exit 1
 fi
 
-CONFIG_PATH="${PROJECT_ROOT}/configs/hd_gene_prediction/hints.yaml"
-PYTHON_SCRIPT="${PROJECT_ROOT}/src/hd_gene_prediction/03_hints/build_hints.py"
+CONFIG_PATH="${PROJECT_ROOT}/configs/hd_gene_prediction/stage_yamls/hints.yaml"
+PYTHON_SCRIPT="${PROJECT_ROOT}/scripts/hd_gene_prediction/03_hints/build_hints.py"
 
 if [[ ! -f "${CONFIG_PATH}" ]]; then
     echo "Configuration file not found: ${CONFIG_PATH}" >&2
     echo "Create it from:" >&2
-    echo "  ${PROJECT_ROOT}/configs/hd_gene_prediction/hints.example.yaml" >&2
+    echo "  ${PROJECT_ROOT}/configs/hd_gene_prediction/stage_yamls/hints.example.yaml" >&2
     exit 1
 fi
 

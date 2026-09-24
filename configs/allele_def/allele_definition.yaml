@@ -1,0 +1,35 @@
+# Allele identities are derived from this clustering run; no allele-to-cluster
+# mapping is stored here or in the implementation.
+inputs:
+  cluster_assignments: ../data/processed/embedding_analysis/clustering/hdbscan_umap10/cluster_assignments.tsv
+  sources: ../data/sequences/reference/Schizophyllum_commune/sources.tsv
+  fastas:
+    - ../data/sequences/predicted/Schizophyllum_commune/matAa/mat_Aa.renamed.faa
+    - ../data/sequences/predicted/Schizophyllum_commune/matAb/mat_Ab.renamed.faa
+
+output:
+  directory: ../data/processed/allele_definition/hdbscan_umap10
+  write_combined_fasta: true
+  write_sublocus_fastas: true
+
+allele_assignment:
+  require_complete_signature: true
+  reject_noise_for_assignment: true
+  novel_prefix:
+    mat_Aa: AaNOVEL
+    mat_Ab: AbNOVEL
+  novel_number_width: 3
+
+validation:
+  fail_on_missing_prediction_cluster_assignment: true
+  fail_on_missing_reference_cluster_assignment: true
+  fail_on_reference_class_conflict: true
+  fail_on_duplicate_protein_id: true
+  fail_on_final_id_collision: true
+
+execution:
+  overwrite: false
+  resume: false
+
+logging:
+  level: INFO

@@ -1,0 +1,252 @@
+Host: dgx-002
+CUDA_VISIBLE_DEVICES=0
+Fri Sep  4 15:12:07 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 580.173.02             Driver Version: 580.173.02     CUDA Version: 13.0     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  Tesla V100-SXM2-16GB           Off |   00000000:07:00.0 Off |                    0 |
+| N/A   37C    P0             44W /  300W |       0MiB /  16384MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+
+2026-09-04 15:12:40,728 INFO embeddings: GPU detected: Tesla V100-SXM2-16GB; CUDA runtime=11.8
+2026-09-04 15:12:40,728 INFO embeddings: Loading ProtT5 tokenizer and encoder once: Rostlab/prot_t5_xl_uniref50
+You are using the default legacy behaviour of the <class 'transformers.models.t5.tokenization_t5.T5Tokenizer'>. This is expected, and simply means that the `legacy` (previous) behavior will be used so nothing changes for you. If you want to use the new behaviour, set `legacy=False`. This should only be set if you understand what it means, and thoroughly read the reason why this was added as explained in https://github.com/huggingface/transformers/pull/24565
+2026-09-04 15:13:29,208 INFO embeddings: ProtT5 model loaded on cuda
+2026-09-04 15:13:29,211 INFO embeddings: [schizophyllum_matAa_pred] loaded 290 proteins from /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/predicted/Schizophyllum_commune/matAa/mat_Aa.renamed.faa
+2026-09-04 15:13:32,438 INFO embeddings: [schizophyllum_matAa_pred] 4/290 proteins
+2026-09-04 15:13:33,540 INFO embeddings: [schizophyllum_matAa_pred] 8/290 proteins
+2026-09-04 15:13:34,638 INFO embeddings: [schizophyllum_matAa_pred] 12/290 proteins
+2026-09-04 15:13:35,728 INFO embeddings: [schizophyllum_matAa_pred] 16/290 proteins
+2026-09-04 15:13:36,821 INFO embeddings: [schizophyllum_matAa_pred] 20/290 proteins
+2026-09-04 15:13:37,898 INFO embeddings: [schizophyllum_matAa_pred] 24/290 proteins
+2026-09-04 15:13:38,991 INFO embeddings: [schizophyllum_matAa_pred] 28/290 proteins
+2026-09-04 15:13:40,085 INFO embeddings: [schizophyllum_matAa_pred] 32/290 proteins
+2026-09-04 15:13:41,179 INFO embeddings: [schizophyllum_matAa_pred] 36/290 proteins
+2026-09-04 15:13:42,267 INFO embeddings: [schizophyllum_matAa_pred] 40/290 proteins
+2026-09-04 15:13:43,342 INFO embeddings: [schizophyllum_matAa_pred] 44/290 proteins
+2026-09-04 15:13:44,446 INFO embeddings: [schizophyllum_matAa_pred] 48/290 proteins
+2026-09-04 15:13:45,518 INFO embeddings: [schizophyllum_matAa_pred] 52/290 proteins
+2026-09-04 15:13:46,602 INFO embeddings: [schizophyllum_matAa_pred] 56/290 proteins
+2026-09-04 15:13:47,688 INFO embeddings: [schizophyllum_matAa_pred] 60/290 proteins
+2026-09-04 15:13:48,777 INFO embeddings: [schizophyllum_matAa_pred] 64/290 proteins
+2026-09-04 15:13:49,872 INFO embeddings: [schizophyllum_matAa_pred] 68/290 proteins
+2026-09-04 15:13:50,973 INFO embeddings: [schizophyllum_matAa_pred] 72/290 proteins
+2026-09-04 15:13:52,047 INFO embeddings: [schizophyllum_matAa_pred] 76/290 proteins
+2026-09-04 15:13:53,129 INFO embeddings: [schizophyllum_matAa_pred] 80/290 proteins
+2026-09-04 15:13:54,222 INFO embeddings: [schizophyllum_matAa_pred] 84/290 proteins
+2026-09-04 15:13:55,319 INFO embeddings: [schizophyllum_matAa_pred] 88/290 proteins
+2026-09-04 15:13:56,385 INFO embeddings: [schizophyllum_matAa_pred] 92/290 proteins
+2026-09-04 15:13:57,485 INFO embeddings: [schizophyllum_matAa_pred] 96/290 proteins
+2026-09-04 15:13:58,590 INFO embeddings: [schizophyllum_matAa_pred] 100/290 proteins
+2026-09-04 15:13:59,669 INFO embeddings: [schizophyllum_matAa_pred] 104/290 proteins
+2026-09-04 15:14:00,739 INFO embeddings: [schizophyllum_matAa_pred] 108/290 proteins
+2026-09-04 15:14:01,844 INFO embeddings: [schizophyllum_matAa_pred] 112/290 proteins
+2026-09-04 15:14:02,921 INFO embeddings: [schizophyllum_matAa_pred] 116/290 proteins
+2026-09-04 15:14:03,989 INFO embeddings: [schizophyllum_matAa_pred] 120/290 proteins
+2026-09-04 15:14:05,097 INFO embeddings: [schizophyllum_matAa_pred] 124/290 proteins
+2026-09-04 15:14:06,201 INFO embeddings: [schizophyllum_matAa_pred] 128/290 proteins
+2026-09-04 15:14:07,281 INFO embeddings: [schizophyllum_matAa_pred] 132/290 proteins
+2026-09-04 15:14:08,386 INFO embeddings: [schizophyllum_matAa_pred] 136/290 proteins
+2026-09-04 15:14:09,488 INFO embeddings: [schizophyllum_matAa_pred] 140/290 proteins
+2026-09-04 15:14:10,579 INFO embeddings: [schizophyllum_matAa_pred] 144/290 proteins
+2026-09-04 15:14:11,654 INFO embeddings: [schizophyllum_matAa_pred] 148/290 proteins
+2026-09-04 15:14:12,758 INFO embeddings: [schizophyllum_matAa_pred] 152/290 proteins
+2026-09-04 15:14:13,837 INFO embeddings: [schizophyllum_matAa_pred] 156/290 proteins
+2026-09-04 15:14:14,922 INFO embeddings: [schizophyllum_matAa_pred] 160/290 proteins
+2026-09-04 15:14:16,012 INFO embeddings: [schizophyllum_matAa_pred] 164/290 proteins
+2026-09-04 15:14:17,122 INFO embeddings: [schizophyllum_matAa_pred] 168/290 proteins
+2026-09-04 15:14:18,226 INFO embeddings: [schizophyllum_matAa_pred] 172/290 proteins
+2026-09-04 15:14:19,324 INFO embeddings: [schizophyllum_matAa_pred] 176/290 proteins
+2026-09-04 15:14:20,435 INFO embeddings: [schizophyllum_matAa_pred] 180/290 proteins
+2026-09-04 15:14:21,526 INFO embeddings: [schizophyllum_matAa_pred] 184/290 proteins
+2026-09-04 15:14:22,600 INFO embeddings: [schizophyllum_matAa_pred] 188/290 proteins
+2026-09-04 15:14:23,685 INFO embeddings: [schizophyllum_matAa_pred] 192/290 proteins
+2026-09-04 15:14:24,766 INFO embeddings: [schizophyllum_matAa_pred] 196/290 proteins
+2026-09-04 15:14:25,868 INFO embeddings: [schizophyllum_matAa_pred] 200/290 proteins
+2026-09-04 15:14:26,958 INFO embeddings: [schizophyllum_matAa_pred] 204/290 proteins
+2026-09-04 15:14:28,073 INFO embeddings: [schizophyllum_matAa_pred] 208/290 proteins
+2026-09-04 15:14:29,165 INFO embeddings: [schizophyllum_matAa_pred] 212/290 proteins
+2026-09-04 15:14:30,258 INFO embeddings: [schizophyllum_matAa_pred] 216/290 proteins
+2026-09-04 15:14:31,352 INFO embeddings: [schizophyllum_matAa_pred] 220/290 proteins
+2026-09-04 15:14:32,448 INFO embeddings: [schizophyllum_matAa_pred] 224/290 proteins
+2026-09-04 15:14:33,554 INFO embeddings: [schizophyllum_matAa_pred] 228/290 proteins
+2026-09-04 15:14:34,659 INFO embeddings: [schizophyllum_matAa_pred] 232/290 proteins
+2026-09-04 15:14:35,737 INFO embeddings: [schizophyllum_matAa_pred] 236/290 proteins
+2026-09-04 15:14:36,828 INFO embeddings: [schizophyllum_matAa_pred] 240/290 proteins
+2026-09-04 15:14:37,941 INFO embeddings: [schizophyllum_matAa_pred] 244/290 proteins
+2026-09-04 15:14:39,042 INFO embeddings: [schizophyllum_matAa_pred] 248/290 proteins
+2026-09-04 15:14:40,150 INFO embeddings: [schizophyllum_matAa_pred] 252/290 proteins
+2026-09-04 15:14:41,252 INFO embeddings: [schizophyllum_matAa_pred] 256/290 proteins
+2026-09-04 15:14:42,359 INFO embeddings: [schizophyllum_matAa_pred] 260/290 proteins
+2026-09-04 15:14:43,440 INFO embeddings: [schizophyllum_matAa_pred] 264/290 proteins
+2026-09-04 15:14:44,498 INFO embeddings: [schizophyllum_matAa_pred] 268/290 proteins
+2026-09-04 15:14:45,584 INFO embeddings: [schizophyllum_matAa_pred] 272/290 proteins
+2026-09-04 15:14:46,684 INFO embeddings: [schizophyllum_matAa_pred] 276/290 proteins
+2026-09-04 15:14:47,791 INFO embeddings: [schizophyllum_matAa_pred] 280/290 proteins
+2026-09-04 15:14:48,900 INFO embeddings: [schizophyllum_matAa_pred] 284/290 proteins
+2026-09-04 15:14:49,990 INFO embeddings: [schizophyllum_matAa_pred] 288/290 proteins
+2026-09-04 15:14:50,514 INFO embeddings: [schizophyllum_matAa_pred] 290/290 proteins
+2026-09-04 15:14:50,519 INFO embeddings: [schizophyllum_matAb_pred] loaded 604 proteins from /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/predicted/Schizophyllum_commune/matAb/mat_Ab.renamed.faa
+2026-09-04 15:14:51,347 INFO embeddings: [schizophyllum_matAb_pred] 4/604 proteins
+2026-09-04 15:14:52,166 INFO embeddings: [schizophyllum_matAb_pred] 8/604 proteins
+2026-09-04 15:14:52,929 INFO embeddings: [schizophyllum_matAb_pred] 12/604 proteins
+2026-09-04 15:14:53,576 INFO embeddings: [schizophyllum_matAb_pred] 16/604 proteins
+2026-09-04 15:14:54,304 INFO embeddings: [schizophyllum_matAb_pred] 20/604 proteins
+2026-09-04 15:14:55,221 INFO embeddings: [schizophyllum_matAb_pred] 24/604 proteins
+2026-09-04 15:14:56,072 INFO embeddings: [schizophyllum_matAb_pred] 28/604 proteins
+2026-09-04 15:14:56,812 INFO embeddings: [schizophyllum_matAb_pred] 32/604 proteins
+2026-09-04 15:14:57,594 INFO embeddings: [schizophyllum_matAb_pred] 36/604 proteins
+2026-09-04 15:14:58,377 INFO embeddings: [schizophyllum_matAb_pred] 40/604 proteins
+2026-09-04 15:14:59,016 INFO embeddings: [schizophyllum_matAb_pred] 44/604 proteins
+2026-09-04 15:14:59,729 INFO embeddings: [schizophyllum_matAb_pred] 48/604 proteins
+2026-09-04 15:15:00,597 INFO embeddings: [schizophyllum_matAb_pred] 52/604 proteins
+2026-09-04 15:15:01,499 INFO embeddings: [schizophyllum_matAb_pred] 56/604 proteins
+2026-09-04 15:15:02,357 INFO embeddings: [schizophyllum_matAb_pred] 60/604 proteins
+2026-09-04 15:15:03,070 INFO embeddings: [schizophyllum_matAb_pred] 64/604 proteins
+2026-09-04 15:15:03,927 INFO embeddings: [schizophyllum_matAb_pred] 68/604 proteins
+2026-09-04 15:15:04,825 INFO embeddings: [schizophyllum_matAb_pred] 72/604 proteins
+2026-09-04 15:15:05,724 INFO embeddings: [schizophyllum_matAb_pred] 76/604 proteins
+2026-09-04 15:15:06,437 INFO embeddings: [schizophyllum_matAb_pred] 80/604 proteins
+2026-09-04 15:15:07,308 INFO embeddings: [schizophyllum_matAb_pred] 84/604 proteins
+2026-09-04 15:15:08,205 INFO embeddings: [schizophyllum_matAb_pred] 88/604 proteins
+2026-09-04 15:15:09,109 INFO embeddings: [schizophyllum_matAb_pred] 92/604 proteins
+2026-09-04 15:15:09,865 INFO embeddings: [schizophyllum_matAb_pred] 96/604 proteins
+2026-09-04 15:15:10,764 INFO embeddings: [schizophyllum_matAb_pred] 100/604 proteins
+2026-09-04 15:15:11,622 INFO embeddings: [schizophyllum_matAb_pred] 104/604 proteins
+2026-09-04 15:15:12,479 INFO embeddings: [schizophyllum_matAb_pred] 108/604 proteins
+2026-09-04 15:15:13,261 INFO embeddings: [schizophyllum_matAb_pred] 112/604 proteins
+2026-09-04 15:15:14,083 INFO embeddings: [schizophyllum_matAb_pred] 116/604 proteins
+2026-09-04 15:15:14,906 INFO embeddings: [schizophyllum_matAb_pred] 120/604 proteins
+2026-09-04 15:15:15,665 INFO embeddings: [schizophyllum_matAb_pred] 124/604 proteins
+2026-09-04 15:15:16,308 INFO embeddings: [schizophyllum_matAb_pred] 128/604 proteins
+2026-09-04 15:15:17,128 INFO embeddings: [schizophyllum_matAb_pred] 132/604 proteins
+2026-09-04 15:15:17,948 INFO embeddings: [schizophyllum_matAb_pred] 136/604 proteins
+2026-09-04 15:15:18,769 INFO embeddings: [schizophyllum_matAb_pred] 140/604 proteins
+2026-09-04 15:15:19,526 INFO embeddings: [schizophyllum_matAb_pred] 144/604 proteins
+2026-09-04 15:15:20,169 INFO embeddings: [schizophyllum_matAb_pred] 148/604 proteins
+2026-09-04 15:15:20,988 INFO embeddings: [schizophyllum_matAb_pred] 152/604 proteins
+2026-09-04 15:15:21,803 INFO embeddings: [schizophyllum_matAb_pred] 156/604 proteins
+2026-09-04 15:15:22,631 INFO embeddings: [schizophyllum_matAb_pred] 160/604 proteins
+2026-09-04 15:15:23,375 INFO embeddings: [schizophyllum_matAb_pred] 164/604 proteins
+2026-09-04 15:15:24,331 INFO embeddings: [schizophyllum_matAb_pred] 168/604 proteins
+2026-09-04 15:15:25,185 INFO embeddings: [schizophyllum_matAb_pred] 172/604 proteins
+2026-09-04 15:15:26,053 INFO embeddings: [schizophyllum_matAb_pred] 176/604 proteins
+2026-09-04 15:15:26,816 INFO embeddings: [schizophyllum_matAb_pred] 180/604 proteins
+2026-09-04 15:15:27,458 INFO embeddings: [schizophyllum_matAb_pred] 184/604 proteins
+2026-09-04 15:15:28,377 INFO embeddings: [schizophyllum_matAb_pred] 188/604 proteins
+2026-09-04 15:15:29,237 INFO embeddings: [schizophyllum_matAb_pred] 192/604 proteins
+2026-09-04 15:15:30,094 INFO embeddings: [schizophyllum_matAb_pred] 196/604 proteins
+2026-09-04 15:15:30,723 INFO embeddings: [schizophyllum_matAb_pred] 200/604 proteins
+2026-09-04 15:15:31,550 INFO embeddings: [schizophyllum_matAb_pred] 204/604 proteins
+2026-09-04 15:15:32,411 INFO embeddings: [schizophyllum_matAb_pred] 208/604 proteins
+2026-09-04 15:15:33,267 INFO embeddings: [schizophyllum_matAb_pred] 212/604 proteins
+2026-09-04 15:15:34,168 INFO embeddings: [schizophyllum_matAb_pred] 216/604 proteins
+2026-09-04 15:15:35,070 INFO embeddings: [schizophyllum_matAb_pred] 220/604 proteins
+2026-09-04 15:15:36,048 INFO embeddings: [schizophyllum_matAb_pred] 224/604 proteins
+2026-09-04 15:15:36,691 INFO embeddings: [schizophyllum_matAb_pred] 228/604 proteins
+2026-09-04 15:15:37,514 INFO embeddings: [schizophyllum_matAb_pred] 232/604 proteins
+2026-09-04 15:15:38,415 INFO embeddings: [schizophyllum_matAb_pred] 236/604 proteins
+2026-09-04 15:15:39,315 INFO embeddings: [schizophyllum_matAb_pred] 240/604 proteins
+2026-09-04 15:15:40,094 INFO embeddings: [schizophyllum_matAb_pred] 244/604 proteins
+2026-09-04 15:15:40,965 INFO embeddings: [schizophyllum_matAb_pred] 248/604 proteins
+2026-09-04 15:15:41,727 INFO embeddings: [schizophyllum_matAb_pred] 252/604 proteins
+2026-09-04 15:15:42,580 INFO embeddings: [schizophyllum_matAb_pred] 256/604 proteins
+2026-09-04 15:15:43,398 INFO embeddings: [schizophyllum_matAb_pred] 260/604 proteins
+2026-09-04 15:15:44,222 INFO embeddings: [schizophyllum_matAb_pred] 264/604 proteins
+2026-09-04 15:15:45,095 INFO embeddings: [schizophyllum_matAb_pred] 268/604 proteins
+2026-09-04 15:15:45,998 INFO embeddings: [schizophyllum_matAb_pred] 272/604 proteins
+2026-09-04 15:15:46,773 INFO embeddings: [schizophyllum_matAb_pred] 276/604 proteins
+2026-09-04 15:15:47,673 INFO embeddings: [schizophyllum_matAb_pred] 280/604 proteins
+2026-09-04 15:15:48,543 INFO embeddings: [schizophyllum_matAb_pred] 284/604 proteins
+2026-09-04 15:15:49,188 INFO embeddings: [schizophyllum_matAb_pred] 288/604 proteins
+2026-09-04 15:15:49,960 INFO embeddings: [schizophyllum_matAb_pred] 292/604 proteins
+2026-09-04 15:15:50,820 INFO embeddings: [schizophyllum_matAb_pred] 296/604 proteins
+2026-09-04 15:15:51,450 INFO embeddings: [schizophyllum_matAb_pred] 300/604 proteins
+2026-09-04 15:15:52,164 INFO embeddings: [schizophyllum_matAb_pred] 304/604 proteins
+2026-09-04 15:15:52,804 INFO embeddings: [schizophyllum_matAb_pred] 308/604 proteins
+2026-09-04 15:15:53,519 INFO embeddings: [schizophyllum_matAb_pred] 312/604 proteins
+2026-09-04 15:15:54,430 INFO embeddings: [schizophyllum_matAb_pred] 316/604 proteins
+2026-09-04 15:15:55,071 INFO embeddings: [schizophyllum_matAb_pred] 320/604 proteins
+2026-09-04 15:15:55,712 INFO embeddings: [schizophyllum_matAb_pred] 324/604 proteins
+2026-09-04 15:15:56,616 INFO embeddings: [schizophyllum_matAb_pred] 328/604 proteins
+2026-09-04 15:15:57,361 INFO embeddings: [schizophyllum_matAb_pred] 332/604 proteins
+2026-09-04 15:15:58,260 INFO embeddings: [schizophyllum_matAb_pred] 336/604 proteins
+2026-09-04 15:15:59,036 INFO embeddings: [schizophyllum_matAb_pred] 340/604 proteins
+2026-09-04 15:15:59,948 INFO embeddings: [schizophyllum_matAb_pred] 344/604 proteins
+2026-09-04 15:16:00,806 INFO embeddings: [schizophyllum_matAb_pred] 348/604 proteins
+2026-09-04 15:16:01,710 INFO embeddings: [schizophyllum_matAb_pred] 352/604 proteins
+2026-09-04 15:16:02,343 INFO embeddings: [schizophyllum_matAb_pred] 356/604 proteins
+2026-09-04 15:16:03,104 INFO embeddings: [schizophyllum_matAb_pred] 360/604 proteins
+2026-09-04 15:16:03,745 INFO embeddings: [schizophyllum_matAb_pred] 364/604 proteins
+2026-09-04 15:16:04,654 INFO embeddings: [schizophyllum_matAb_pred] 368/604 proteins
+2026-09-04 15:16:05,287 INFO embeddings: [schizophyllum_matAb_pred] 372/604 proteins
+2026-09-04 15:16:06,067 INFO embeddings: [schizophyllum_matAb_pred] 376/604 proteins
+2026-09-04 15:16:06,933 INFO embeddings: [schizophyllum_matAb_pred] 380/604 proteins
+2026-09-04 15:16:07,695 INFO embeddings: [schizophyllum_matAb_pred] 384/604 proteins
+2026-09-04 15:16:08,514 INFO embeddings: [schizophyllum_matAb_pred] 388/604 proteins
+2026-09-04 15:16:09,416 INFO embeddings: [schizophyllum_matAb_pred] 392/604 proteins
+2026-09-04 15:16:10,194 INFO embeddings: [schizophyllum_matAb_pred] 396/604 proteins
+2026-09-04 15:16:10,957 INFO embeddings: [schizophyllum_matAb_pred] 400/604 proteins
+2026-09-04 15:16:11,720 INFO embeddings: [schizophyllum_matAb_pred] 404/604 proteins
+2026-09-04 15:16:12,476 INFO embeddings: [schizophyllum_matAb_pred] 408/604 proteins
+2026-09-04 15:16:13,234 INFO embeddings: [schizophyllum_matAb_pred] 412/604 proteins
+2026-09-04 15:16:13,992 INFO embeddings: [schizophyllum_matAb_pred] 416/604 proteins
+2026-09-04 15:16:14,710 INFO embeddings: [schizophyllum_matAb_pred] 420/604 proteins
+2026-09-04 15:16:15,607 INFO embeddings: [schizophyllum_matAb_pred] 424/604 proteins
+2026-09-04 15:16:16,467 INFO embeddings: [schizophyllum_matAb_pred] 428/604 proteins
+2026-09-04 15:16:17,329 INFO embeddings: [schizophyllum_matAb_pred] 432/604 proteins
+2026-09-04 15:16:18,042 INFO embeddings: [schizophyllum_matAb_pred] 436/604 proteins
+2026-09-04 15:16:18,867 INFO embeddings: [schizophyllum_matAb_pred] 440/604 proteins
+2026-09-04 15:16:19,725 INFO embeddings: [schizophyllum_matAb_pred] 444/604 proteins
+2026-09-04 15:16:20,553 INFO embeddings: [schizophyllum_matAb_pred] 448/604 proteins
+2026-09-04 15:16:21,408 INFO embeddings: [schizophyllum_matAb_pred] 452/604 proteins
+2026-09-04 15:16:22,232 INFO embeddings: [schizophyllum_matAb_pred] 456/604 proteins
+2026-09-04 15:16:23,140 INFO embeddings: [schizophyllum_matAb_pred] 460/604 proteins
+2026-09-04 15:16:24,041 INFO embeddings: [schizophyllum_matAb_pred] 464/604 proteins
+2026-09-04 15:16:24,953 INFO embeddings: [schizophyllum_matAb_pred] 468/604 proteins
+2026-09-04 15:16:25,854 INFO embeddings: [schizophyllum_matAb_pred] 472/604 proteins
+2026-09-04 15:16:26,758 INFO embeddings: [schizophyllum_matAb_pred] 476/604 proteins
+2026-09-04 15:16:27,660 INFO embeddings: [schizophyllum_matAb_pred] 480/604 proteins
+2026-09-04 15:16:28,419 INFO embeddings: [schizophyllum_matAb_pred] 484/604 proteins
+2026-09-04 15:16:29,051 INFO embeddings: [schizophyllum_matAb_pred] 488/604 proteins
+2026-09-04 15:16:29,871 INFO embeddings: [schizophyllum_matAb_pred] 492/604 proteins
+2026-09-04 15:16:30,515 INFO embeddings: [schizophyllum_matAb_pred] 496/604 proteins
+2026-09-04 15:16:31,422 INFO embeddings: [schizophyllum_matAb_pred] 500/604 proteins
+2026-09-04 15:16:32,169 INFO embeddings: [schizophyllum_matAb_pred] 504/604 proteins
+2026-09-04 15:16:33,078 INFO embeddings: [schizophyllum_matAb_pred] 508/604 proteins
+2026-09-04 15:16:33,859 INFO embeddings: [schizophyllum_matAb_pred] 512/604 proteins
+2026-09-04 15:16:34,490 INFO embeddings: [schizophyllum_matAb_pred] 516/604 proteins
+2026-09-04 15:16:35,363 INFO embeddings: [schizophyllum_matAb_pred] 520/604 proteins
+2026-09-04 15:16:36,092 INFO embeddings: [schizophyllum_matAb_pred] 524/604 proteins
+2026-09-04 15:16:36,735 INFO embeddings: [schizophyllum_matAb_pred] 528/604 proteins
+2026-09-04 15:16:37,604 INFO embeddings: [schizophyllum_matAb_pred] 532/604 proteins
+2026-09-04 15:16:38,458 INFO embeddings: [schizophyllum_matAb_pred] 536/604 proteins
+2026-09-04 15:16:39,101 INFO embeddings: [schizophyllum_matAb_pred] 540/604 proteins
+2026-09-04 15:16:39,922 INFO embeddings: [schizophyllum_matAb_pred] 544/604 proteins
+2026-09-04 15:16:40,784 INFO embeddings: [schizophyllum_matAb_pred] 548/604 proteins
+2026-09-04 15:16:41,606 INFO embeddings: [schizophyllum_matAb_pred] 552/604 proteins
+2026-09-04 15:16:42,249 INFO embeddings: [schizophyllum_matAb_pred] 556/604 proteins
+2026-09-04 15:16:43,250 INFO embeddings: [schizophyllum_matAb_pred] 560/604 proteins
+2026-09-04 15:16:44,154 INFO embeddings: [schizophyllum_matAb_pred] 564/604 proteins
+2026-09-04 15:16:45,017 INFO embeddings: [schizophyllum_matAb_pred] 568/604 proteins
+2026-09-04 15:16:45,918 INFO embeddings: [schizophyllum_matAb_pred] 572/604 proteins
+2026-09-04 15:16:46,823 INFO embeddings: [schizophyllum_matAb_pred] 576/604 proteins
+2026-09-04 15:16:47,687 INFO embeddings: [schizophyllum_matAb_pred] 580/604 proteins
+2026-09-04 15:16:48,548 INFO embeddings: [schizophyllum_matAb_pred] 584/604 proteins
+2026-09-04 15:16:49,312 INFO embeddings: [schizophyllum_matAb_pred] 588/604 proteins
+2026-09-04 15:16:50,113 INFO embeddings: [schizophyllum_matAb_pred] 592/604 proteins
+2026-09-04 15:16:50,757 INFO embeddings: [schizophyllum_matAb_pred] 596/604 proteins
+2026-09-04 15:16:51,535 INFO embeddings: [schizophyllum_matAb_pred] 600/604 proteins
+2026-09-04 15:16:52,347 INFO embeddings: [schizophyllum_matAb_pred] 604/604 proteins
