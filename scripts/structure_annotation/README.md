@@ -1,70 +1,60 @@
-# Structure annotation
+# Structure annotation pipeline
+Structure annotation contains two independently configured stages:
 
-This module establishes one traceable PDB representation for structural tools
-while retaining every original AlphaFold 3 mmCIF as the authoritative raw
-prediction.
+| Order | Stage | YAML | Main outputs |
+|---|---|---|---|
+| 1 | DSSP | `dssp.yaml` | Standardized PDB structures, raw DSSP, residue tables and manifest |
+| 2 | PeSTo | `pesto.yaml` | Binding probabilities, native PDBs, alignments, tables and HD plots |
 
-```text
-AF3 *_model.cif
-    ↓
-PDB conversion
-    ↓
-standardized *.pdb
-    ↓
-DSSP
-    ↓
-per-residue secondary-structure TSV
-    ↓
-[future PeSTo]
-    ↓
-[future integrated interface analysis / HADDOCK]
-```
-
-Only conversion and DSSP are implemented. PeSTo and integrated interface
-analysis are deliberately out of scope for this version.
-
-## Shared configuration and data layout
-
-[`configs/structure_annotation.yaml`](../../configs/structure_annotation.yaml)
-is the single strict configuration for both stages. It lists one or more AF3
-output roots, all derived output directories, overwrite policies, `mkdssp`,
-validation failure policies, and logging level. Unknown or missing keys fail.
-
-```text
-data/structure_annotation/
-├── pdb/
-│   ├── structures/
-│   └── manifests/
-└── dssp/
-    ├── raw/
-    ├── tables/
-    └── manifests/
-```
-
-AF3's top-ranked root-level `<job_name>_model.cif` is canonical. Seed/sample
-models are ignored by the default policy. The conversion manifest records
-source and derived paths, SHA-256 checksums, counts, status, mapping need, and
-notes; the residue
-mapping preserves the exact CIF↔PDB identity needed by DSSP and future PeSTo/
-HADDOCK joins. See the [conversion details](pdb_conversion/README.md) and
-[DSSP details](dssp/README.md).
-
-## Stage order
-
-Submit from the repository root after AF3 inference completes:
-
-```bash
-sbatch scripts/structure_annotation/pdb_conversion/run_pdb_conversion.sh
-```
-
-After that job succeeds, submit:
+AF3 confidence QC now belongs to `scripts/af3/03_qc/`. Review that stage before
+starting structure annotation.
 
 ```bash
 sbatch scripts/structure_annotation/dssp/run_dssp.sh
+sbatch scripts/structure_annotation/pesto/run_pesto.sh
 ```
 
-The stages remain explicit; DSSP does not start conversion. Both wrappers are
-standalone, CPU-only, accept no arguments, and use the fixed shared YAML. The
-conversion job activates existing `ScPPIenv`. DSSP activates its dedicated
-`dssp` environment; its one-time creation command is documented in the DSSP
-README. Normal operation does not run pipeline Python on a login node.
+## DSSP stage
+
+The DSSP entry point includes AF3 mmCIF-to-PDB conversion. It creates conversion
+structures, residue maps, raw DSSP and normalized tables in
+`data/structure_annotation/dssp/tmp/`. Only after all targets succeed does it
+atomically publish these stable outputs:
+
+```text
+data/structure_annotation/dssp/
+├── structures/   # standardized PDBs consumed by PeSTo
+├── raw/          # raw mkdssp output
+├── tables/       # per-protein and aggregate normalized tables
+└── manifests/    # DSSP audit and provenance
+```
+
+The temporary directory is removed in `finally`. Conversion-only manifests,
+residue maps and duplicate working PDBs therefore do not remain after the
+stage. A failed run keeps the previously published output directories intact.
+
+## PeSTo stage
+
+PeSTo consumes `dssp/structures/` and the aggregate DSSP table. Its organized
+output contract is:
+
+```text
+data/structure_annotation/pesto/
+├── alignments/<HD type>/
+├── manifests/{per_sequence,all}/
+├── native/per_sequence/<protein>/
+├── plots/<HD type>/
+└── tables/
+    ├── per_sequence/
+    ├── per_hd_type/<HD type>/
+    └── all/
+```
+
+Per-sequence tables retain all five PeSTo channels: protein, nucleic acid, ion,
+ligand and lipid. The aggregate table is
+`tables/all/pesto_all_residues.tsv`. HD summaries and alignments are grouped as
+AaHD1, AaHD2, AbHD1 and AbHD2.
+
+The stage validates and migrates outputs from the former flat PeSTo layout
+before reusing them. Prediction receipts are rewritten only after all legacy
+artifacts and checksums validate.

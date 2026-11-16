@@ -1,0 +1,23 @@
+# Pipeline index and shared scheduler settings. Stage-specific options live in
+# stage_yamls/ and are loaded relative to this file.
+schema_version: 2
+output_root: ../../../data/docking/hdockking
+inputs:
+  proteins: input_tables/proteins.tsv
+  known_interactions: input_tables/known_interactions.tsv
+  pesto: ../../../data/structure_annotation/pesto/tables/all/pesto_all_residues.tsv
+  dssp: ../../../data/structure_annotation/dssp/tables/dssp_all_residues.tsv
+
+stage_yamls:
+  01_preprocessing: stage_yamls/01_preprocessing.yaml
+  02_docking: stage_yamls/02_docking.yaml
+  03_analysis: stage_yamls/03_analysis.yaml
+
+slurm:
+  # Adjust these on the login host used for submission. `cluster`, `qos`, and
+  # `account` may be null when that scheduler does not require them.
+  cluster: biohpc_gen
+  partition: biohpc_gen_normal
+  qos: null
+  account: null
+  mail_type: NONE

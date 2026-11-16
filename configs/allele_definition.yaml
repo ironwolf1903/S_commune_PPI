@@ -1,0 +1,73 @@
+inputs:
+  subloci: [mat_Aa, mat_Ab]
+  # Incomplete Aa3-compatible ai1 instance; retain source sequence, omit assignment.
+  exclude_protein_ids:
+    - Aax_HD2_pred_augustus_g007_p007_Sc227DKai1_R_SAMN10864785__hash_47153938b658986fa4eb57befd7e424b
+  cluster_assignments:
+    - ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AaHD1/clustering/cluster_assignments.tsv
+    - ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AaHD2/clustering/cluster_assignments.tsv
+    - ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AbHD1/clustering/cluster_assignments.tsv
+    - ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AbHD2/clustering/cluster_assignments.tsv
+  sources: ../data/sequences/reference/Schizophyllum_commune/sources.tsv
+  fastas:
+    # Full-length curated proteins; IDs match the full-context pre-HD clusters.
+    - ../data/sequences/predicted/Schizophyllum_commune/matAa/mat_Aa.curated.faa
+    - ../data/sequences/predicted/Schizophyllum_commune/matAb/mat_Ab.curated.faa
+
+distance_qc:
+  enabled: true
+  metric: euclidean  # Match the selected native HDBSCAN geometry.
+  coordinates:
+    Aa HD1: ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AaHD1/space/coordinates.tsv
+    Aa HD2: ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AaHD2/space/coordinates.tsv
+    Ab HD1: ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AbHD1/space/coordinates.tsv
+    Ab HD2: ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AbHD2/space/coordinates.tsv
+
+output:
+  directory: ../data/embeddings/analysis/full_context_pre_homeodomain/alleles/hdbscan_native
+  write_combined_fasta: false
+  write_sublocus_fastas: true  # Assigned proteins only; one FASTA per selected sublocus.
+  plot_formats:
+    - png
+
+pattern_plot:
+  enabled: true
+  subloci: [mat_Ab]
+  show_cluster_ids: true
+  edge_alpha: 0.55
+  edge_linewidth: 1.8
+  edge_outward_arrows: true
+  edge_arrow_size: 14.0
+  edge_endpoint_gap: 16.0
+  edge_mode: bundled
+
+cluster_naming:
+  prefixes:
+    Aa HD1: AaH1C
+    Aa HD2: AaH2C
+    Ab HD1: AbH1C
+    Ab HD2: AbH2C
+  number_width: 2
+
+allele_assignment:
+  # Single-family patterns remain valid because Aa1 is biologically HD2-only.
+  require_complete_signature: false
+  reject_noise_for_assignment: true
+  novel_prefix:
+    mat_Aa: AaNOVEL
+    mat_Ab: AbNOVEL
+  novel_number_width: 3
+
+validation:
+  fail_on_missing_prediction_cluster_assignment: true
+  fail_on_missing_reference_cluster_assignment: true
+  fail_on_reference_class_conflict: true
+  fail_on_duplicate_protein_id: true
+  fail_on_final_id_collision: true
+
+execution:
+  overwrite: true
+  resume: false
+
+logging:
+  level: INFO

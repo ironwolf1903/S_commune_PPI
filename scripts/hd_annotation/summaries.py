@@ -11,7 +11,7 @@ METRICS = (
     ("original_protein_length", "protein_length"),
     ("n_terminal_length_before_selected_hd", "n_terminal_length_before_hd"),
     ("selected_hmm_alignment_length", "selected_hd_length"),
-    ("clipped_af3_construct_length", "clipped_length"),
+    ("selected_construct_length", "clipped_length"),
     ("retained_fraction", "retained_fraction"),
 )
 
@@ -105,12 +105,21 @@ def build_clipping_summary(frame):
     import pandas as pd
 
     rows: list[dict[str, object]] = []
-    reasons = (
+    configured_reasons = (
+        "pre_homeodomain",
+        "homeodomain_end",
+        "homeodomain_end_plus_margin",
         "first_post_hd_mobidb_disorder",
         "no_post_hd_disorder_keep_full_length",
         "disorder_overlaps_hd_retain_through_hd",
         "no_hd_no_clip",
     )
+    observed_reasons = tuple(
+        str(value)
+        for value in frame.get("clipping_reason", []).dropna().unique()
+        if str(value)
+    )
+    reasons = tuple(dict.fromkeys((*configured_reasons, *observed_reasons)))
     for group in ANALYSIS_GROUPS:
         group_frame = frame[frame["analysis_group"] == group]
         total = len(group_frame)

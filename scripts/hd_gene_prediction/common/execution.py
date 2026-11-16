@@ -49,7 +49,7 @@ class CpuAllocation:
     """Resolved CPU budget for parallel work-unit scheduling."""
 
     total_cpus: int
-    threads_per_miniprot: int
+    threads_per_worker: int
     maximum_parallel_work_units: int
     cpu_source: str
 
@@ -166,17 +166,17 @@ def slurm_environment(environ: Mapping[str, str] | None = None) -> dict[str, str
 
 def resolve_cpu_allocation(
     configured_total_cpus: int | None,
-    threads_per_miniprot: int,
+    threads_per_worker: int,
     configured_maximum_parallel: int | None,
     work_unit_count: int,
     environ: Mapping[str, str] | None = None,
     cpu_count: Callable[[], int | None] = os.cpu_count,
 ) -> CpuAllocation:
-    """Resolve CPUs and worker count without oversubscribing miniprot threads.
+    """Resolve CPUs and worker count without oversubscribing worker threads.
 
     Args:
         configured_total_cpus: Explicit YAML CPU budget, if present.
-        threads_per_miniprot: Threads requested by each miniprot process.
+        threads_per_worker: Threads requested by each independent worker.
         configured_maximum_parallel: Optional upper worker bound.
         work_unit_count: Number of scheduled records.
         environ: Optional environment mapping for tests.
@@ -200,14 +200,14 @@ def resolve_cpu_allocation(
         detected = cpu_count()
         total_cpus = int(detected) if detected is not None else 1
         source = "os.cpu_count" if detected is not None else "fallback"
-    threads = int(threads_per_miniprot)
+    threads = int(threads_per_worker)
     if total_cpus < 1 or threads < 1:
-        raise ValueError("CPU and miniprot thread counts must be at least one")
+        raise ValueError("CPU and worker thread counts must be at least one")
     cpu_workers = total_cpus // threads
     if cpu_workers < 1:
         raise ValueError(
-            "A miniprot work unit requests more CPUs than available: "
-            f"total_cpus={total_cpus}, threads_per_miniprot={threads}"
+            "A work unit requests more CPUs than available: "
+            f"total_cpus={total_cpus}, threads_per_worker={threads}"
         )
     workers = min(work_unit_count, cpu_workers) if work_unit_count else 0
     if configured_maximum_parallel is not None:

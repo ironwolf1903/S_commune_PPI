@@ -2,13 +2,17 @@
 inputs:
   # One work unit is created for every FASTA record matched by these globs.
   fasta_globs:
-    # - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/regions/mat_Aa/*.fasta
-    # - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/regions/mat_Ab/*.fasta
-    - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/regions/test/*.fasta
+    - ../../../data/Schizophyllum_commune_A_regions/mat_Aa/*.fasta
+    - ../../../data/Schizophyllum_commune_A_regions/mat_Ab/*.fasta
   # Protein queries may be split across multiple FASTA files; IDs must be unique.
   query_fastas:
     - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Schizophyllum_commune/matAa/mat_Aa_reference.faa
     - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Schizophyllum_commune/matAb/mat_Ab_reference.faa
+    # After auditing the optional reference-expansion run, add its additions
+    # (not its extended FASTAs, which already contain the curated records):
+    - ../../../data/reference_expansion/03_cluster_export/library/mat_Aa/homology_inferred_additions.faa
+    - ../../../data/reference_expansion/03_cluster_export/library/mat_Ab/homology_inferred_additions.faa
+    - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Schizophyllum_commune/matAb/mat_Ab_singleton.faa
     - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Coprinopsis_cinerea/matAa/mat_Aa_references.faa
     - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Coprinopsis_cinerea/matAb/mat_Ab_references.faa
   # Optional fallbacks for records whose headers omit sample= or locus=.
@@ -17,7 +21,7 @@ inputs:
 
 pipeline:
   # All stages share this authoritative sample-centric pipeline root.
-  output_root: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/test/hd_gene_prediction
+  output_root: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction
 
 miniprot:
   # Executable name on PATH or an explicit path.
@@ -27,7 +31,7 @@ miniprot:
   # Miniprot -j splice model.
   splice_model: 1
   # Miniprot -G maximum intron length in base pairs.
-  maximum_intron_bp: 400
+  maximum_intron_bp: 300
   # Miniprot -N maximum secondary alignments.
   maximum_secondary_alignments: 50
   # Miniprot --outn maximum emitted alignments.
@@ -35,20 +39,32 @@ miniprot:
   # Miniprot --outs minimum score relative to the best alignment.
   minimum_relative_score: 0.3
   # Miniprot --outc minimum query coverage for emitted alignments.
-  minimum_query_coverage_for_output: 0.3
+  minimum_query_coverage_for_output: 0.35
   # Miniprot -F frameshift/stop penalty.
-  frameshift_stop_penalty: 40
-  # Additional supported miniprot arguments inserted before index and queries.
-  extra_args: ["-J", "20", "-k", "5", "-C","1.5"]
+  frameshift_stop_penalty: 60
 
 # Independent post-parsing filters. Every failed reason is retained.
 alignment_filter:
-  minimum_identity: 0.3
-  minimum_query_coverage: 0.3
-  minimum_aligned_query_aa: 100
-  maximum_frameshifts: 2
+  minimum_identity: 0.35
+  minimum_query_coverage: 0.35
+  minimum_aligned_query_aa: 150
+  maximum_frameshifts: 1
   maximum_stop_codons: 0
-  maximum_intron_bp: 400
+  maximum_intron_bp: 300
+
+# An isolated context-only query channel. These proteins are written to
+# flank_alignments.tsv/flank_miniprot.gff and are never exposed to Stage 02,
+# so they cannot select contigs, create HD candidates, or affect reassignment.
+flank_evidence:
+  enabled: true
+  query_fasta: ../../../data/sequences/reference/Schizophyllum_commune/matA_context/matA_boundary_context.faa
+  alignment_filter:
+    minimum_identity: 0.70
+    minimum_query_coverage: 0.70
+    minimum_aligned_query_aa: 100
+    maximum_frameshifts: 0
+    maximum_stop_codons: 0
+    maximum_intron_bp: 300
 
 # Optional storage cleanup performed only after all Stage-01 alignments have
 # been parsed and filtered. When enabled, a successfully processed contig with
@@ -61,26 +77,26 @@ alignment_filter:
 cleanup_no_hit_contigs:
   enabled: true
 
+# Slurm-array batching, following the HADDOCK/ColabDock convention.
+array:
+  # Maximum genomic FASTA records assigned to one array task.
+  work_units_per_task: 300
+  # Slurm % throttle: at most this many array tasks run simultaneously.
+  max_concurrent_tasks: 5
+  # Concurrent Miniprot processes inside each 16-CPU array task.
+  # Each process uses miniprot.threads CPUs; 8 * 2 = 16.
+  workers_per_task: 10
+
 execution:
   # null uses SLURM_CPUS_PER_TASK, then os.cpu_count().
   total_cpus: null
-  # Optional upper bound after accounting for threads per miniprot process.
-  maximum_parallel_work_units: null
   # Stop submitting useful work after the first genuine unit failure.
   fail_fast: false
   # Replace invalidated per-contig stage-01 outputs before running.
   overwrite: true
   # Reuse only work units whose complete status and hashes validate.
-  resume: false
+  resume: true
 
 logging:
   # Python logging level: DEBUG, INFO, WARNING, ERROR, or CRITICAL.
   level: INFO
-
-provenance:
-  # Hash source genomic and query FASTAs in the final manifest.
-  hash_inputs: true
-  # Hash required global and per-work-unit output files.
-  hash_outputs: true
-  # Recalculate recorded work-unit hashes before reuse.
-  verify_existing_outputs_on_resume: true

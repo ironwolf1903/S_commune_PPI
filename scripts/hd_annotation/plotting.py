@@ -72,6 +72,7 @@ def _plot_sequence_batch(plt, batch, config: PlotConfig, prefix: Path, group: st
 
     protein_color = config.colors.get("protein_line", "#444444")
     disorder_color = config.colors.get("disorder_region", "#E15759")
+    envelope_color = config.colors.get("homeodomain_envelope", "#9ECAE1")
     hd_color = config.colors.get("homeodomain", "#4C78A8")
     mono_color = config.colors.get("monopartite_nls", "#D55E00")
     bi_color = config.colors.get("bipartite_nls", "#CC79A7")
@@ -92,6 +93,25 @@ def _plot_sequence_batch(plt, batch, config: PlotConfig, prefix: Path, group: st
 
         hd_start = _to_float(row.get("selected_hd_start"))
         hd_end = _to_float(row.get("selected_hd_end"))
+        env_start = _to_float(row.get("selected_env_from"))
+        env_end = _to_float(row.get("selected_env_to"))
+        if (
+            env_start is not None
+            and env_end is not None
+            and config.show.get("homeodomain_envelope", True)
+        ):
+            ax.add_patch(
+                plt.Rectangle(
+                    (env_start, y - 0.22),
+                    max(env_end - env_start + 1, 1),
+                    0.44,
+                    facecolor=envelope_color,
+                    edgecolor=hd_color,
+                    linewidth=0.7,
+                    alpha=0.55,
+                    zorder=2.5,
+                )
+            )
         if hd_start is not None and hd_end is not None:
             ax.add_patch(
                 plt.Rectangle(
@@ -137,14 +157,15 @@ def _plot_sequence_batch(plt, batch, config: PlotConfig, prefix: Path, group: st
         handles=[
             Line2D([0], [0], color=protein_color, lw=4, label="Protein"),
             Line2D([0], [0], color=disorder_color, lw=5, label="MobiDB-lite disorder"),
-            Patch(facecolor=hd_color, label="Selected HD alignment"),
+            Patch(facecolor=envelope_color, edgecolor=hd_color, alpha=0.55, label="Selected-profile envelope"),
+            Patch(facecolor=hd_color, label="HD candidate alignment union"),
             Patch(facecolor=mono_color, label="cNLS monopartite"),
             Patch(facecolor=bi_color, label="cNLS bipartite"),
-            Line2D([0], [0], color=clip_color, lw=1.2, ls="--", label="AF3 clip"),
+            Line2D([0], [0], color=clip_color, lw=1.2, ls="--", label="Construct end (last retained aa)"),
         ],
         loc="upper center",
         bbox_to_anchor=(0.5, 1.13),
-        ncols=6,
+        ncols=7,
         fontsize=7,
     )
     fig.subplots_adjust(left=0.22, right=0.99, top=0.86, bottom=0.10)
@@ -161,7 +182,14 @@ def _row_annotation(row) -> str:
     if start is None or end is None or length is None:
         hd_text = "HD: not detected"
     else:
-        hd_text = f"HD {hmm} {int(start)}-{int(end)} ({int(length)} aa)"
+        envelope_start = _to_float(row.get("selected_env_from"))
+        envelope_end = _to_float(row.get("selected_env_to"))
+        envelope_text = (
+            f"; env {int(envelope_start)}-{int(envelope_end)}"
+            if envelope_start is not None and envelope_end is not None
+            else ""
+        )
+        hd_text = f"HD candidate {int(start)}-{int(end)} ({int(length)} aa); representative profile {hmm}{envelope_text}"
 
     locations = str(row.get("deeploc_localizations") or "not run")
     has_nls = _to_bool(row.get("deeploc_has_nls_signal"))
@@ -177,7 +205,7 @@ def _plot_aggregate_distributions(plt, frame, config: PlotConfig, root: Path) ->
         ("protein_length", "Original protein length (aa)", "original_protein_length_distribution"),
         ("n_terminal_length_before_hd", "N-terminal length before selected HD (aa)", "n_terminal_before_hd_distribution"),
         ("selected_hd_length", "Selected HMM alignment / HD length (aa)", "selected_hd_length_distribution"),
-        ("clipped_length", "Clipped AF3 construct length (aa)", "clipped_af3_length_distribution"),
+        ("clipped_length", "Selected construct length (aa)", "selected_construct_length_distribution"),
         ("retained_fraction", "Retained fraction", "retained_fraction_distribution"),
     )
     written: list[Path] = []

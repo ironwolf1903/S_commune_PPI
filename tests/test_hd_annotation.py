@@ -4,17 +4,24 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import ssl
+from dataclasses import replace
 from pathlib import Path
 
 import pandas as pd
 import yaml
 
-from scripts.hd_annotation.clipping import choose_af3_construct
-from scripts.hd_annotation.cli import SUMMARY_COLUMNS
+from scripts.hd_annotation.clipping import choose_af3_construct, choose_construct
+from scripts.hd_annotation.cli import (
+    SUMMARY_COLUMNS,
+    _prepare_output_directory,
+    _selected_candidate_columns,
+)
 from scripts.hd_annotation.cnls_mapper import (
     CNLSHit,
     _MappedRecord,
     _summary_columns_by_key,
+    _tls_context,
     merge_overlapping_hits,
     parse_cnls_html,
 )
@@ -40,6 +47,8 @@ from scripts.hd_annotation.hmmer import (
     build_hmmsearch_command,
     cluster_hd_candidates,
     parse_domtblout,
+    read_hmm_metadata,
+    select_best_candidate,
     validate_internal_threshold_metadata,
 )
 from scripts.hd_annotation.plotting import create_plots
@@ -137,6 +146,101 @@ class HDAnnotationTests(unittest.TestCase):
         )
         self.assertEqual(len(candidates), 2)
 
+    def test_shortly_overlapping_domains_remain_separate_and_strongest_is_selected(self) -> None:
+        weak_early = self.hit(100, 150, "early", ievalue=1e-8)
+        strong_late = self.hit(145, 195, "late", ievalue=1e-20)
+        candidates = cluster_hd_candidates([weak_early, strong_late], 0.5)
+        self.assertEqual([(item.support_union_start, item.support_union_end) for item in candidates], [(100, 150), (145, 195)])
+        self.assertIs(select_best_candidate(candidates), candidates[1])
+
+    def test_selected_envelope_uses_only_selected_profile_fragments(self) -> None:
+        selected = replace(
+            self.hit(100, 150, "kn", ievalue=1e-20),
+            env_from=98,
+            env_to=152,
+        )
+        broad_support = replace(
+            self.hit(105, 155, "hox", ievalue=1e-8),
+            env_from=75,
+            env_to=165,
+        )
+        candidate = cluster_hd_candidates([selected, broad_support], 0.5)[0]
+        columns = _selected_candidate_columns(
+            candidate,
+            400,
+            {
+                "kn": DomainConfig("kn", self.root / "kn.hmm", expected_hd_types=("HD1",)),
+                "hox": DomainConfig("hox", self.root / "hox.hmm", expected_hd_types=("HD1",)),
+            },
+            "HD1",
+        )
+        self.assertEqual((columns["selected_env_from"], columns["selected_env_to"]), (98, 152))
+        self.assertEqual((columns["selected_hd_start"], columns["selected_hd_end"]), (100, 155))
+        self.assertEqual((columns["selected_profile_ali_from"], columns["selected_profile_ali_to"]), (100, 150))
+        self.assertEqual(columns["selected_env_minus_ali"], 4)
+
+    def test_hmm_metadata_exposes_seed_build_provenance(self) -> None:
+        profile = self.root / "pfam.hmm"
+        profile.write_text(
+            "HMMER3/f\nNAME  Homeodomain\nACC   PF00046.36\nLENG  57\n"
+            "NSEQ  136\nBM    hmmbuild HMM.ann SEED.ann\nHMM          A C\n",
+            encoding="utf-8",
+        )
+        metadata = read_hmm_metadata(profile)
+        self.assertEqual(metadata["hmm_accession"], "PF00046.36")
+        self.assertEqual(metadata["hmm_model_length"], 57)
+        self.assertEqual(metadata["hmm_training_sequence_count"], 136)
+        self.assertEqual(metadata["hmm_build_command"], "hmmbuild HMM.ann SEED.ann")
+
+    def test_collinear_same_hmm_fragments_form_one_candidate_and_union_boundary(self) -> None:
+        first = replace(
+            self.hit(112, 142, "deg", coverage=0.31),
+            hmm_from=2,
+            hmm_to=32,
+            hmm_alignment_length=31,
+            hmm_coverage=0.31,
+        )
+        second = replace(
+            self.hit(143, 189, "deg", coverage=0.41),
+            hmm_from=52,
+            hmm_to=92,
+            hmm_alignment_length=41,
+            hmm_coverage=0.41,
+        )
+        candidates = cluster_hd_candidates([first, second], 0.5, 100, 20)
+        self.assertEqual(len(candidates), 1)
+        candidate = candidates[0]
+        self.assertEqual(candidate.selected_hmm_fragment_count, 2)
+        self.assertAlmostEqual(candidate.selected_hmm_coverage, 0.72)
+        self.assertEqual((candidate.support_union_start, candidate.support_union_end), (112, 189))
+        self.assertEqual(candidate.to_dict()["selected_hd_end"], 189)
+
+    def test_collinear_fragment_overlap_is_joined_but_tandem_hmm_restart_is_not(self) -> None:
+        first = replace(self.hit(112, 161, "deg"), hmm_from=3, hmm_to=52)
+        second = replace(self.hit(155, 182, "deg"), hmm_from=65, hmm_to=92)
+        self.assertEqual(len(cluster_hd_candidates([first, second], 0.5, 100, 20)), 1)
+
+        tandem = replace(second, ali_from=250, ali_to=300, hmm_from=3, hmm_to=52)
+        self.assertEqual(len(cluster_hd_candidates([first, tandem], 0.5, 100, 20)), 2)
+
+    def test_fragment_limits_are_strictly_validated(self) -> None:
+        payload = self.minimal_config()
+        payload["hd_candidates"] = {
+            "overlap_fraction": 0.5,
+            "fragment_max_sequence_gap": 100,
+            "fragment_max_sequence_overlap": 20,
+        }
+        path = self.root / "fragment_config.yaml"
+        path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+        config = load_config(path)
+        self.assertEqual(config.hd_candidates.fragment_max_sequence_gap, 100)
+        self.assertEqual(config.hd_candidates.fragment_max_sequence_overlap, 20)
+
+        payload["hd_candidates"]["fragment_max_sequence_gap"] = -1
+        path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+        with self.assertRaisesRegex(ConfigError, "non-negative integer"):
+            load_config(path)
+
     def test_representative_ties_use_bitscore_then_coverage_then_coordinates(self) -> None:
         low_bits = self.hit(100, 150, "low", ievalue=1e-10, bitscore=40, coverage=1.0)
         low_coverage = self.hit(101, 151, "lowcov", ievalue=1e-10, bitscore=50, coverage=0.7)
@@ -160,6 +264,96 @@ class HDAnnotationTests(unittest.TestCase):
         decision = choose_af3_construct(300, 100, 150, [(140, 240)])
         self.assertEqual(decision.clipped_length, 150)
         self.assertEqual(decision.clipping_reason, "disorder_overlaps_hd_retain_through_hd")
+
+    def test_homeodomain_end_clipping_uses_inclusive_end_and_tunable_margin(self) -> None:
+        exact = choose_construct(300, 100, 150, [(201, 250)], mode="homeodomain_end")
+        plus_one = choose_construct(
+            300,
+            100,
+            150,
+            [(201, 250)],
+            mode="homeodomain_end",
+            post_hd_residues=1,
+        )
+        self.assertEqual(exact.clipped_length, 150)
+        self.assertEqual(exact.clipping_reason, "homeodomain_end")
+        self.assertEqual(plus_one.clipped_length, 151)
+        self.assertEqual(plus_one.clipping_reason, "homeodomain_end_plus_margin")
+
+    def test_pre_homeodomain_clipping_excludes_hmm_envelope(self) -> None:
+        envelope = choose_construct(
+            300,
+            112,
+            189,
+            [],
+            mode="pre_homeodomain",
+            selected_hd_envelope_start=110,
+        )
+        fallback = choose_construct(300, 112, 189, [], mode="pre_homeodomain")
+        self.assertEqual(envelope.clipped_length, 109)
+        self.assertEqual(envelope.clipping_reason, "pre_homeodomain")
+        self.assertEqual(fallback.clipped_length, 111)
+
+    def test_pre_homeodomain_rejects_post_hd_margin(self) -> None:
+        with self.assertRaisesRegex(ValueError, "post_hd_residues"):
+            choose_construct(
+                300,
+                112,
+                189,
+                [],
+                mode="pre_homeodomain",
+                post_hd_residues=1,
+            )
+
+    def test_clipping_config_and_existing_output_archive(self) -> None:
+        payload = self.minimal_config()
+        payload["clipping"] = {"mode": "homeodomain_end", "post_hd_residues": 1}
+        payload["execution"] = {"existing_output": "archive"}
+        path = self.root / "archive_config.yaml"
+        path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+        config = load_config(path)
+        self.assertEqual(config.clipping.mode, "homeodomain_end")
+        self.assertEqual(config.clipping.post_hd_residues, 1)
+
+        config.output.outdir.mkdir(parents=True)
+        (config.output.outdir / "old_result.txt").write_text("preserve me\n", encoding="utf-8")
+        archived = _prepare_output_directory(config)
+        self.assertIsNotNone(archived)
+        self.assertTrue(config.output.outdir.exists())
+        self.assertEqual(archived.parent, config.output.outdir / "archive")
+        self.assertEqual((archived / "old_result.txt").read_text(encoding="utf-8"), "preserve me\n")
+
+    def test_existing_output_reuse_preserves_completed_intermediates(self) -> None:
+        payload = self.minimal_config()
+        payload["execution"] = {"existing_output": "reuse"}
+        path = self.root / "reuse_config.yaml"
+        path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+        config = load_config(path)
+        config.output.outdir.mkdir(parents=True)
+        marker = config.output.outdir / "completed_intermediate.txt"
+        marker.write_text("reuse me\n", encoding="utf-8")
+        self.assertIsNone(_prepare_output_directory(config))
+        self.assertEqual(marker.read_text(encoding="utf-8"), "reuse me\n")
+
+    def test_cnls_certifi_ca_bundle_builds_verified_context(self) -> None:
+        payload = self.minimal_config()
+        payload["cnls_mapper"] = {"tls_ca_bundle": "certifi"}
+        path = self.root / "certifi_config.yaml"
+        path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+        config = load_config(path)
+        self.assertEqual(config.cnls_mapper.tls_ca_bundle, "certifi")
+        context = _tls_context(config.cnls_mapper.tls_ca_bundle)
+        self.assertIsInstance(context, ssl.SSLContext)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+
+    def test_invalid_clipping_mode_is_rejected(self) -> None:
+        payload = self.minimal_config()
+        payload["clipping"] = {"mode": "unknown"}
+        path = self.root / "invalid_clipping.yaml"
+        path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+        with self.assertRaisesRegex(ConfigError, "unknown value `unknown`"):
+            load_config(path)
 
     def test_no_hd_is_excluded_from_primary_fasta_and_header_is_exact(self) -> None:
         header = "Aax_HD1_pred_augustus_g284_p284_ScJCM22674_F_GCA_001599475 exact metadata"
@@ -440,6 +634,8 @@ class HDAnnotationTests(unittest.TestCase):
             "selected_hd_start": 100,
             "selected_hd_end": 150,
             "selected_hd_length": 51,
+            "selected_env_from": 97,
+            "selected_env_to": 153,
             "n_terminal_length_before_hd": 99,
             "clipped_length": 220,
             "retained_fraction": 220 / 300,

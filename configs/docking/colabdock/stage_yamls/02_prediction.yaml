@@ -1,0 +1,35 @@
+stage: 02_prediction
+settings:
+  python_command: python
+  seed: 917
+  seeds_per_pair: 1
+  rounds: 2
+  steps: 50
+  save_every_n_step: 1
+  crop_length: null
+  bfloat: true
+  use_multimer: true
+  restraint_distance_angstrom: 8.0
+  repulsive_distance_angstrom: 12.0
+  cleanup:
+    scratch: true
+  array:
+    enabled: true
+    pairs_per_task: 10
+    max_concurrent_tasks: 4
+    requeue_limit: 2
+slurm:
+  environment: scommune-colabdock
+  partition: lrz-hgx-a100-80x4
+  qos: gpu
+  gres: gpu:1
+  cpus: 4
+  memory: 32G
+  time: '12:00:00'
+  collector:
+    environment: hdockking
+    partition: lrz-cpu
+    qos: cpu
+    cpus: 1
+    memory: 2G
+    time: '00:30:00'

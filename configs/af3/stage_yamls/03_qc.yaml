@@ -1,0 +1,17 @@
+stage: qc
+inputs:
+  af3_output_dirs:
+    - ../../../data/af3/output/inference
+paths:
+  table_dir: ../../../data/af3/qc/tables
+  plot_dir: ../../../data/af3/qc/plots
+qc:
+  low_plddt: 70
+  very_low_plddt: 50
+  pae_vmax: 30
+plots:
+  formats: [png]
+  dpi: 180
+logging:
+  level: INFO
+  log_file: ../../../data/af3/logs/qc.log

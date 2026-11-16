@@ -1,69 +1,57 @@
-# Example stage-03 configuration. Relative paths resolve from this file.
+# Stage 03 converts selected Miniprot parents into direct structural evidence.
 pipeline:
   output_root: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction
 upstream:
   candidates_manifest: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction/manifests/02_candidates.json
-  verify_hashes: true
-storage:
-  write_hints_table: false
+
 hints:
-  score:
-    missing_score_policy: error
-    default_score: null
-  priority_bins:
-    - {minimum_score: 0.00, maximum_score: 0.30, priority: 1}
-    - {minimum_score: 0.30, maximum_score: 0.50, priority: 2}
-    - {minimum_score: 0.50, maximum_score: 0.60, priority: 3}
-    - {minimum_score: 0.60, maximum_score: 0.80, priority: 4}
-    - {minimum_score: 0.80, maximum_score: 0.90, priority: 5}
-    - {minimum_score: 0.90, maximum_score: 1.00, priority: 6}
-phase_handling:
-  preserve_miniprot_cds_phase: true
-  missing_or_invalid_phase_policy: dot
-  preserve_phase_for_frameshifted_alignments: true
-candidate_structure_hints:
-  alignments:
+  # Per candidate, after Stage 02's Aa/Ab correction. Weights are relative:
+  # 0.5 / 0.5 gives 50% identity + 50% query coverage (both 0-1 fractions).
+  selection:
+    mat_Aa:
+      # adaptive_bins chooses a cap from the best-ranked parent's identity and
+      # coverage. Switch to fixed_top_n to always use top_n.
+      mode: adaptive_bins
+      top_n: 7
+      identity_weight: 0.5
+      coverage_weight: 0.5
+      adaptive_bins:
+        - {name: high, minimum_identity: 0.90, minimum_query_coverage: 0.95, maximum_parents: 1}
+        - {name: medium, minimum_identity: 0.70, minimum_query_coverage: 0.85, maximum_parents: 2}
+        - {name: moderate, minimum_identity: 0.50, minimum_query_coverage: 0.70, maximum_parents: 4}
+        - {name: fallback, minimum_identity: 0.0, minimum_query_coverage: 0.0, maximum_parents: 7}
+    mat_Ab:
+      mode: adaptive_bins
+      top_n: 7
+      identity_weight: 0.5
+      coverage_weight: 0.5
+      adaptive_bins:
+        - {name: high, minimum_identity: 0.85, minimum_query_coverage: 0.95, maximum_parents: 1}
+        - {name: medium, minimum_identity: 0.70, minimum_query_coverage: 0.85, maximum_parents: 3}
+        - {name: moderate, minimum_identity: 0.50, minimum_query_coverage: 0.70, maximum_parents: 5}
+        - {name: fallback, minimum_identity: 0.0, minimum_query_coverage: 0.0, maximum_parents: 7}
+  introns: true
+  # AUGUSTUS rejects shorter introns; 40 keeps 40-bp introns and omits <=39 bp.
+  minimum_intron_length_bp: 40
+  start_codon:
     enabled: true
-    # Emit all accepted parent groups with "all", or only the deterministic
-    # top N groups with a YAML integer >= 1. Numeric strings are invalid.
-    use: 3
-  alignment_aggregation:
-    passing_alignments_only: true
-    minimum_evidence_score: 0.3
-    minimum_query_coverage: 0.3
-    minimum_identity: 0.3
-  adaptive_expansion:
+  # Kept off for divergent HD alignments. Strict stop hints are enabled below
+  # for complete, undamaged flank alignments only.
+  stop_codon:
+    enabled: false
+  flank_evidence:
     enabled: true
-    # Reliable parent alignments are ranked using biological damage first,
-    # followed by this weighted identity/coverage composite. The weights are
-    # normalized inputs on the 0-1 scale and must sum to exactly 1.0.
-    terminal_estimation:
-      representative_weights:
-        identity: 0.5
-        query_coverage: 0.5
-    base_boundary_uncertainty_bp: 30
-    # Smooth bounded genomic uncertainty as missing query fraction increases.
-    dynamic_intron_allowance:
-      shape: 2.5
-      maximum_bp: 550
-    # Absolute cap on projection distance from the representative alignment's
-    # own terminal CDS boundary—not distance added outside the candidate core.
-    maximum_expansion_bp: 1500
-  genicpart:
-    enabled: true
-    mode: expanded_only  # Or core_and_expanded.
-    expanded_score_fraction: 0.8
-  intron:
-    enabled: true
-    score_policy: parent_alignment
-    # Required on the 0-1 scale only when score_policy is fixed.
-    fixed_score: null
-  irpart:
-    enabled: true
-    minimum_reliable_intergenic_gap_bp: 60
-    emit_outer_irpart: true
-    outer_intergenic_hint_size_bp: 100
-    minimum_hint_length_bp: 30
+    # Only the immediately adjacent reference gene on each side supplies
+    # hints. Ranks 2-3 remain visible in the audit/QC tables and plots.
+    maximum_distance_rank: 3
+    maximum_distance_from_candidate_bp: 75000
+    introns: true
+    minimum_intron_length_bp: 40
+    start_codon:
+      enabled: true
+    stop_codon:
+      enabled: true
+
 execution:
   total_cpus: null
   maximum_parallel_work_units: null
@@ -72,14 +60,3 @@ execution:
   resume: false
 logging:
   level: INFO
-provenance:
-  hash_outputs: true
-  verify_existing_outputs_on_resume: true
-extrinsic_score_classes:
-  thresholds: [0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.85, 0.90, 0.95]
-  mapping: {minimum_score: 0.0, exponent: 0.5}
-  hint_types:
-    CDSpart: {minimum_log10_multiplier: 2.0, maximum_log10_multiplier: 12.0}
-    intron: {minimum_log10_multiplier: 0.0, maximum_log10_multiplier: 8.0}
-    genicpart: {minimum_log10_multiplier: 1.0, maximum_log10_multiplier: 8.0}
-    irpart: {minimum_log10_multiplier: 0.0, maximum_log10_multiplier: 3.0}

@@ -1,0 +1,7 @@
+# PI files and original FASTAs are read-only inputs. Only output_root is written.
+inputs:
+  fasta_globs:
+    - ../../../data/Schizophyllum_commune_A_regions/mat_Aa/*.fasta
+    - ../../../data/Schizophyllum_commune_A_regions/mat_Ab/*.fasta
+  annotations_root: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizo/data/04_mat/repeats
+output_root: ../../../data/hd_gene_prediction/00_softmask

@@ -24,15 +24,16 @@ import json
 import logging
 import math
 import re
+import shutil
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
 
-from scripts.embeddings.analysis.analysis_common import (
+from scripts.embeddings.analysis.shared.common import (
     AnalysisData,
     ConfigError,
     InputDataset,
@@ -55,6 +56,7 @@ from scripts.embeddings.analysis.analysis_common import (
     write_tsv,
 )
 
+
 LOGGER = logging.getLogger("embedding_clustering")
 
 
@@ -66,6 +68,9 @@ class ClusteringRun:
     reduction: dict[str, Any]
     algorithm: dict[str, Any]
     outgroup_mode: str
+    selection: dict[str, Any] = field(
+        default_factory=lambda: {"hd_types": None, "biological_classes": None}
+    )
 
 
 @dataclass(frozen=True)
@@ -130,6 +135,7 @@ def validate_algorithm(raw: Any, location: str) -> dict[str, Any]:
             {
                 "method", "min_cluster_size", "min_samples", "metric",
                 "cluster_selection_epsilon", "cluster_selection_method",
+                "max_cluster_diameter",
             },
             location,
         )
@@ -149,6 +155,9 @@ def validate_algorithm(raw: Any, location: str) -> dict[str, Any]:
                 f"{location}.cluster_selection_epsilon", 0,
             ),
             "cluster_selection_method": selection,
+            "max_cluster_diameter": (finite_number(config["max_cluster_diameter"],
+                f"{location}.max_cluster_diameter", 0, True)
+                if config.get("max_cluster_diameter") is not None else None),
         }
     if method == "dbscan":
         strict_keys(config, {"method", "eps", "min_samples", "metric"}, location)
@@ -197,16 +206,23 @@ def validate_algorithm(raw: Any, location: str) -> dict[str, Any]:
             "n_init": n_init,
         }
     if method == "agglomerative":
-        strict_keys(config, {"method", "n_clusters", "linkage", "metric"}, location)
+        strict_keys(config, {"method", "n_clusters", "distance_threshold", "linkage", "metric"}, location)
         linkage = config.get("linkage", "ward")
         if linkage not in {"ward", "complete", "average", "single"}:
             raise ConfigError(f"{location}.linkage must be ward, complete, average, or single")
         metric = validate_metric(config.get("metric", "euclidean"), f"{location}.metric")
         if linkage == "ward" and metric != "euclidean":
             raise ConfigError(f"{location}: ward linkage supports only euclidean metric")
+        threshold = config.get("distance_threshold")
+        count = config.get("n_clusters")
+        if (threshold is None) == (count is None):
+            raise ConfigError(f"{location}: select exactly one of n_clusters or distance_threshold")
+        if threshold is not None:
+            threshold = finite_number(threshold, f"{location}.distance_threshold", 0, True)
         return {
             "method": method,
-            "n_clusters": positive_int(config.get("n_clusters"), f"{location}.n_clusters", 2),
+            "n_clusters": positive_int(count, f"{location}.n_clusters", 2) if count is not None else None,
+            "distance_threshold": threshold,
             "linkage": linkage,
             "metric": metric,
         }
@@ -226,8 +242,35 @@ def validate_algorithm(raw: Any, location: str) -> dict[str, Any]:
             "seed": _optional_seed(config.get("seed", 42), f"{location}.seed"),
         }
     raise ConfigError(
-        f"{location}.method must be hdbscan, dbscan, optics, fuzzy_cmeans, kmeans, or agglomerative"
+        f"{location}.method must be hdbscan, dbscan, optics, "
+        "fuzzy_cmeans, kmeans, or agglomerative"
     )
+
+
+def _validate_selection(raw: Any, location: str) -> dict[str, Any]:
+    if raw is None:
+        return {"hd_types": None, "biological_classes": None}
+    config = mapping(raw, location)
+    strict_keys(config, {"hd_types", "biological_classes"}, location)
+
+    def values(key: str, allowed: set[str] | None = None) -> list[str] | None:
+        value = config.get(key)
+        if value is None:
+            return None
+        if not isinstance(value, list) or not value:
+            raise ConfigError(f"{location}.{key} must be null or a non-empty list")
+        if any(not isinstance(item, str) or not item for item in value):
+            raise ConfigError(f"{location}.{key} entries must be non-empty strings")
+        if len(set(value)) != len(value):
+            raise ConfigError(f"{location}.{key} contains duplicates")
+        if allowed is not None and not set(value) <= allowed:
+            raise ConfigError(f"{location}.{key} supports only: {', '.join(sorted(allowed))}")
+        return value
+
+    return {
+        "hd_types": values("hd_types", {"HD1", "HD2"}),
+        "biological_classes": values("biological_classes"),
+    }
 
 
 def _validate_formats(raw: Any) -> tuple[str, ...]:
@@ -275,7 +318,11 @@ def load_config(path: Path) -> ClusteringConfig:
     for name, raw in raw_runs.items():
         validate_run_name(name, "clustering run name")
         item = mapping(raw, f"clustering_runs.{name}")
-        strict_keys(item, {"reduction", "algorithm", "outgroup_mode"}, f"clustering_runs.{name}")
+        strict_keys(
+            item,
+            {"reduction", "algorithm", "outgroup_mode", "selection"},
+            f"clustering_runs.{name}",
+        )
         if "reduction" not in item or "algorithm" not in item:
             raise ConfigError(f"clustering_runs.{name} requires reduction and algorithm")
         mode = item.get("outgroup_mode", "reference_only")
@@ -287,6 +334,7 @@ def load_config(path: Path) -> ClusteringConfig:
                 validate_clustering_reduction(item["reduction"], f"clustering_runs.{name}.reduction"),
                 validate_algorithm(item["algorithm"], f"clustering_runs.{name}.algorithm"),
                 mode,
+                _validate_selection(item.get("selection"), f"clustering_runs.{name}.selection"),
             )
         )
     heatmaps = mapping(root.get("heatmaps", {}), "heatmaps")
@@ -330,6 +378,23 @@ def fit_algorithm(coordinates: np.ndarray, algorithm: Mapping[str, Any],
             n_jobs=n_jobs,
         )
         labels = estimator.fit_predict(coordinates)
+        cap = algorithm.get("max_cluster_diameter")
+        if cap is not None:
+            from sklearn.cluster import AgglomerativeClustering
+            # Split assigned density groups only. Never absorb or relabel noise,
+            # and never merge independently discovered density groups.
+            bounded = np.full(len(labels), -1, dtype=int)
+            next_label = 0
+            for label in sorted(set(labels) - {-1}):
+                indices = np.flatnonzero(labels == label)
+                values = coordinates[np.ix_(indices, indices)] if algorithm["metric"] == "precomputed" else coordinates[indices]
+                split = (AgglomerativeClustering(n_clusters=None, distance_threshold=cap,
+                         linkage="complete", metric=algorithm["metric"]).fit_predict(values)
+                         if len(indices) > 1 else np.zeros(1, dtype=int))
+                for sublabel in sorted(set(split)):
+                    bounded[indices[split == sublabel]] = next_label
+                    next_label += 1
+            labels = bounded
         return AlgorithmResult(np.asarray(labels, dtype=int), None, estimator)
     if method == "dbscan":
         from sklearn.cluster import DBSCAN
@@ -360,6 +425,7 @@ def fit_algorithm(coordinates: np.ndarray, algorithm: Mapping[str, Any],
         from sklearn.cluster import AgglomerativeClustering
         estimator = AgglomerativeClustering(
             n_clusters=algorithm["n_clusters"], linkage=algorithm["linkage"],
+            distance_threshold=algorithm.get("distance_threshold"),
             metric=algorithm["metric"],
         )
     elif method == "fuzzy_cmeans":
@@ -650,7 +716,13 @@ def membership_table(metadata: pd.DataFrame, fit_mask: np.ndarray,
     """Serialize all fuzzy coefficients and certainty summaries."""
     if result.memberships is None:
         raise ValueError("No fuzzy memberships are available")
-    columns = ["protein_id", "dataset_name", "role", "biological_class"]
+    columns = [
+        item for item in (
+            "protein_id", "dataset_name", "role", "biological_class", "hd_type",
+            "locus", "strain", "sample", "instance", "is_reference",
+            "reference_label",
+        ) if item in metadata
+    ]
     table = metadata.loc[fit_mask, columns].reset_index(drop=True).copy()
     for label in range(result.memberships.shape[1]):
         table[f"membership_cluster_{label}"] = result.memberships[:, label]
@@ -665,7 +737,13 @@ def membership_table(metadata: pd.DataFrame, fit_mask: np.ndarray,
 def assignment_table(metadata: pd.DataFrame, fit_mask: np.ndarray,
                      result: AlgorithmResult) -> pd.DataFrame:
     """Create full input assignments without fake reference-only labels."""
-    columns = ["protein_id", "dataset_name", "role", "biological_class"]
+    columns = [
+        item for item in (
+            "protein_id", "dataset_name", "role", "biological_class", "hd_type",
+            "locus", "strain", "sample", "instance", "is_reference",
+            "reference_label",
+        ) if item in metadata
+    ]
     table = metadata[columns].copy()
     # Empty cells make reference-only status machine-readable without assigning
     # a normal cluster or relying on a parser-specific NA token.
@@ -735,17 +813,33 @@ def _prepare_run_directory(config: ClusteringConfig, name: str) -> Path:
     directory = config.output_dir / name
     if directory.exists() and any(directory.iterdir()) and not config.overwrite:
         raise FileExistsError(f"Clustering output exists: {directory}; set overwrite: true")
+    if directory.exists() and config.overwrite:
+        shutil.rmtree(directory)
     directory.mkdir(parents=True, exist_ok=True)
     return directory
+
+
+def _selection_mask(metadata: pd.DataFrame, selection: Mapping[str, Any]) -> np.ndarray:
+    mask = np.ones(len(metadata), dtype=bool)
+    if selection["hd_types"] is not None:
+        mask &= metadata["hd_type"].isin(selection["hd_types"]).to_numpy()
+    if selection["biological_classes"] is not None:
+        mask &= metadata["biological_class"].isin(selection["biological_classes"]).to_numpy()
+    return mask
 
 
 def run_one(data: AnalysisData, config: ClusteringConfig, run: ClusteringRun) -> None:
     """Execute one independent clustering run and all quantitative diagnostics."""
     directory = _prepare_run_directory(config, run.name)
-    fit_mask = (
+    role_mask = (
         np.ones(len(data.metadata), dtype=bool)
         if run.outgroup_mode == "include" else data.target_mask
     )
+    fit_mask = role_mask & _selection_mask(data.metadata, run.selection)
+    if fit_mask.sum() < 2:
+        raise ValueError(
+            f"Clustering run {run.name} selected fewer than two proteins: {int(fit_mask.sum())}"
+        )
     reduced = reduce_clustering_space(data.embeddings, fit_mask, run.reduction)
     algorithm_result = fit_algorithm(
         reduced.coordinates[fit_mask], run.algorithm, config.n_jobs,
@@ -801,20 +895,21 @@ def run_one(data: AnalysisData, config: ClusteringConfig, run: ClusteringRun) ->
     )
     normalized = normalize_distance_matrix(raw, scale)
     separation = separation_dispersion_matrix(raw)
-    matrices = {
+    matrices: dict[str, tuple[pd.DataFrame, str]] = {
         "centroid_distances_raw": (
             raw,
             "Embedding-space distances (diagonal = mean member-to-centroid dispersion)",
-        ),
-        "centroid_distances_outgroup_normalized": (
-            normalized,
-            "Outgroup-referenced embedding-space distances",
         ),
         "separation_dispersion": (
             separation,
             "Centroid separation / mean within-group dispersion",
         ),
     }
+    if scale is not None:
+        matrices["centroid_distances_outgroup_normalized"] = (
+            normalized,
+            "Outgroup-referenced embedding-space distances",
+        )
     for stem, (matrix, title) in matrices.items():
         write_tsv(matrix, directory / f"{stem}.tsv", index=True)
         render_heatmap(
@@ -826,6 +921,7 @@ def run_one(data: AnalysisData, config: ClusteringConfig, run: ClusteringRun) ->
         **base_provenance(data),
         "run_name": run.name,
         "outgroup_mode": run.outgroup_mode,
+        "selection": run.selection,
         "intended_outgroup_mode": "reference_only",
         "clustering_fit_count": int(fit_mask.sum()),
         "clustering_space_dimension": int(reduced.coordinates.shape[1]),
@@ -895,7 +991,9 @@ def parse_cli(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
-        run(load_config(parse_cli(argv).config))
+        from scripts.embeddings.analysis.shared.config import load_config as load_unified
+        from scripts.embeddings.analysis.orchestration.pipeline import run as run_unified
+        run_unified(load_unified(parse_cli(argv).config), stage="cluster")
     except Exception:
         LOGGER.exception("Embedding clustering failed")
         return 1

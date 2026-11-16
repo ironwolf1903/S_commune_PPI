@@ -29,12 +29,16 @@ SCRIPT_PATH = Path(__file__).resolve()
 SRC_ROOT = SCRIPT_PATH.parents[2]
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
+if str(SCRIPT_PATH.parent) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_PATH.parent))
 
-from hd_gene_prediction.common.config import (  # noqa: E402
+from miniprot_config import (  # noqa: E402
     DEFAULT_CONFIG,
+    EVIDENCE_SCORE_CONFIG,
+    MINIPROT_EXTRA_ARGS,
     load_config,
-    write_resolved_config,
 )
+from hd_gene_prediction.common.config import write_resolved_config  # noqa: E402
 from hd_gene_prediction.common.execution import (  # noqa: E402
     CommandExecutionError,
     discover_executable,
@@ -50,6 +54,7 @@ from hd_gene_prediction.common.fasta import (  # noqa: E402
     write_single_fasta,
 )
 from hd_gene_prediction.common.intervals import overlap_length  # noqa: E402
+from hd_gene_prediction.common.logging import configure_stage_logging  # noqa: E402
 from hd_gene_prediction.common.models import (  # noqa: E402
     AlignmentFilterResult,
     MiniprotAlignment,
@@ -58,6 +63,7 @@ from hd_gene_prediction.common.models import (  # noqa: E402
 )
 from hd_gene_prediction.common.provenance import (  # noqa: E402
     atomic_write_json,
+    atomic_write_text,
     atomic_write_tsv,
     collect_software_versions,
     configuration_hash,
@@ -76,7 +82,7 @@ from hd_gene_prediction.common.paths import (  # noqa: E402
 
 LOGGER = logging.getLogger("hd_gene_prediction.01_miniprot")
 STAGE_NAME = "01_miniprot"
-STAGE_VERSION = "3.1"
+STAGE_VERSION = "3.2"
 ALIGNMENT_COLUMNS = (
     "alignment_id",
     "work_unit_id",
@@ -122,6 +128,11 @@ class MiniprotParseError(ValueError):
     """Indicate malformed or internally inconsistent miniprot output."""
 
 
+from hd_gene_prediction.common.array_jobs import (
+    add_array_arguments, prepare_plan, verify_plan, worker_keys, code_hash,
+)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the standalone stage command-line parser.
 
@@ -136,10 +147,10 @@ def build_parser() -> argparse.ArgumentParser:
     resume_group.add_argument("--no-resume", action="store_false", dest="resume")
     parser.add_argument("--overwrite", action="store_true", default=None)
     parser.add_argument("--total-cpus", type=int)
-    parser.add_argument("--max-parallel-work-units", type=int)
     parser.add_argument("--fail-fast", action="store_true", default=None)
     parser.add_argument("--log-level")
     parser.add_argument("--dry-run", action="store_true")
+    add_array_arguments(parser)
     return parser
 
 
@@ -181,39 +192,11 @@ def apply_cli_overrides(
         config["execution"]["overwrite"] = arguments.overwrite
     if arguments.total_cpus is not None:
         config["execution"]["total_cpus"] = arguments.total_cpus
-    if arguments.max_parallel_work_units is not None:
-        config["execution"]["maximum_parallel_work_units"] = (
-            arguments.max_parallel_work_units
-        )
     if arguments.fail_fast is not None:
         config["execution"]["fail_fast"] = arguments.fail_fast
     if arguments.log_level is not None:
         config["logging"]["level"] = arguments.log_level.upper()
     return config
-
-
-def configure_logging(stage_root: Path, level: str, dry_run: bool) -> None:
-    """Configure deterministic console and optional stage-file logging.
-
-    Args:
-        stage_root: Stage output root.
-        level: Standard logging level name.
-        dry_run: Avoid filesystem logging when true.
-
-    Raises:
-        ValueError: If ``level`` is not a recognized logging level.
-        OSError: If the log directory cannot be created.
-    """
-    numeric_level = getattr(logging, level.upper(), None)
-    if not isinstance(numeric_level, int):
-        raise ValueError(f"Invalid logging level: {level}")
-    handlers: list[logging.Handler] = [logging.StreamHandler()]
-    logging.basicConfig(
-        level=numeric_level,
-        format="%(asctime)s %(levelname)s %(threadName)s %(message)s",
-        handlers=handlers,
-        force=True,
-    )
 
 
 def discover_fasta_files(config: dict[str, Any], config_path: Path) -> list[Path]:
@@ -272,7 +255,7 @@ def create_work_units(
             default_sample=default_sample,
             default_locus=default_locus,
         )
-        LOGGER.info("Input FASTA %s contains %d record(s)", fasta_path, len(records))
+        LOGGER.debug("Input FASTA %s contains %d record(s)", fasta_path, len(records))
         for record in records:
             work_dir = PipelinePaths(stage_root).contig(
                 record.sample, record.locus, record.contig_key
@@ -307,21 +290,21 @@ def normalize_query_fastas(paths: Sequence[Path], destination: Path) -> None:
     """
     destination.parent.mkdir(parents=True, exist_ok=True)
     seen: set[str] = set()
-    with destination.open("w", encoding="utf-8") as output:
-        for path in paths:
-            for _, header, sequence in iter_raw_fasta(path):
-                query_id = header.split()[0]
-                normalized = sequence.upper().rstrip("*")
-                if query_id in seen:
-                    raise ValueError(f"Duplicate query FASTA identifier: {query_id}")
-                if not normalized:
-                    raise ValueError(f"Empty query protein: {query_id}")
-                if "*" in normalized:
-                    raise ValueError(f"Internal stop in query protein: {query_id}")
-                seen.add(query_id)
-                output.write(f">{header}\n")
-                for offset in range(0, len(normalized), 80):
-                    output.write(normalized[offset : offset + 80] + "\n")
+    lines = []
+    for path in paths:
+        for _, header, sequence in iter_raw_fasta(path):
+            query_id = header.split()[0]
+            normalized = sequence.upper().rstrip("*")
+            if query_id in seen:
+                raise ValueError(f"Duplicate query FASTA identifier: {query_id}")
+            if not normalized:
+                raise ValueError(f"Empty query protein: {query_id}")
+            if "*" in normalized:
+                raise ValueError(f"Internal stop in query protein: {query_id}")
+            seen.add(query_id)
+            lines.append(f">{header}")
+            lines.extend(normalized[offset:offset + 80] for offset in range(0, len(normalized), 80))
+    atomic_write_text(destination, "\n".join(lines) + ("\n" if lines else ""))
 
 
 def build_miniprot_commands(
@@ -368,7 +351,7 @@ def build_miniprot_commands(
         str(settings["minimum_query_coverage_for_output"]),
         "-F",
         str(settings["frameshift_stop_penalty"]),
-        *[str(value) for value in settings["extra_args"]],
+        *MINIPROT_EXTRA_ARGS,
         str(index_path),
         str(query_fasta),
     ]
@@ -871,15 +854,16 @@ def relevant_config_hash(config: dict[str, Any]) -> str:
         {
             "miniprot": config["miniprot"],
             "alignment_filter": config["alignment_filter"],
-            "alignment_evidence_score": config.get(
-                "alignment_evidence_score",
-                DEFAULT_CONFIG["alignment_evidence_score"],
+            "flank_evidence": config.get(
+                "flank_evidence", DEFAULT_CONFIG["flank_evidence"]
             ),
+            "alignment_evidence_score": EVIDENCE_SCORE_CONFIG,
             "cleanup_no_hit_contigs": config.get(
                 "cleanup_no_hit_contigs",
                 DEFAULT_CONFIG["cleanup_no_hit_contigs"],
             ),
             "miniprot_version": config.get("_resolved_miniprot_version"),
+            "implementation": config.get("_implementation_sha256"),
         }
     )
 
@@ -900,6 +884,11 @@ def work_unit_paths(work_unit: WorkUnit) -> dict[str, Path]:
         "stderr": work_unit.work_dir / "miniprot.log",
         "table": work_unit.work_dir / "alignments.tsv",
         "index": work_unit.work_dir / "record.mpi",
+        "flank_gff": work_unit.work_dir / "flank_miniprot.gff",
+        "flank_paf": work_unit.work_dir / ".flank_miniprot.paf",
+        "flank_stdout": work_unit.work_dir / ".flank_miniprot.stdout.log",
+        "flank_stderr": work_unit.work_dir / "flank_miniprot.log",
+        "flank_table": work_unit.work_dir / "flank_alignments.tsv",
     }
 
 
@@ -1118,7 +1107,14 @@ def write_unit_status(
         hash_outputs: Record hashes of existing work-unit outputs when true.
     """
     paths = work_unit_paths(work_unit)
-    output_names = {"alignments": "table", "miniprot_gff": "gff", "log": "stderr"}
+    output_names = {
+        "alignments": "table",
+        "miniprot_gff": "gff",
+        "log": "stderr",
+        "flank_alignments": "flank_table",
+        "flank_miniprot_gff": "flank_gff",
+        "flank_log": "flank_stderr",
+    }
     outputs = {
         name: {
             "path": relative_path(paths[key], stage_root),
@@ -1145,6 +1141,8 @@ def write_unit_status(
         "alignment_count_total": len(result.alignments),
         "alignment_count_passing": result.passing_count,
         "alignment_count_rejected": result.rejected_count,
+        "flank_alignment_count_total": len(result.flank_alignments),
+        "flank_alignment_count_passing": result.passing_flank_count,
         "outputs": outputs,
     }
     update_contig_manifest(
@@ -1162,6 +1160,7 @@ def process_work_unit(
     query_hashes: dict[str, str],
     config: dict[str, Any],
     stage_root: Path,
+    flank_query_fasta: Path | None = None,
     dry_run: bool = False,
 ) -> WorkUnitResult:
     """Run, parse, filter, and record one complete miniprot work unit.
@@ -1187,13 +1186,24 @@ def process_work_unit(
     index_command, alignment_command = build_miniprot_commands(
         executable, config, work_unit, query_fasta
     )
+    flank_command: list[str] | None = None
+    if flank_query_fasta is not None:
+        _, flank_command = build_miniprot_commands(
+            executable, config, work_unit, flank_query_fasta
+        )
     LOGGER.info("Work unit %s index command: %s", work_unit.work_unit_id,
                 shlex.join(index_command))
     LOGGER.info("Work unit %s alignment command: %s", work_unit.work_unit_id,
                 shlex.join(alignment_command))
+    if flank_command is not None:
+        LOGGER.info("Work unit %s isolated flank command: %s",
+                    work_unit.work_unit_id, shlex.join(flank_command))
+    commands = [index_command, alignment_command]
+    if flank_command is not None:
+        commands.append(flank_command)
     if dry_run:
         return WorkUnitResult(
-            work_unit, "completed", commands=[index_command, alignment_command]
+            work_unit, "completed", commands=commands
         )
     paths = work_unit_paths(work_unit)
     run_subprocess(index_command, paths["stdout"], paths["stderr"])
@@ -1204,23 +1214,44 @@ def process_work_unit(
     )
     extract_paf(paths["gff"], paths["paf"])
     alignments = parse_miniprot_output(paths["gff"], work_unit)
-    calculate_evidence_scores(
-        alignments,
-        config.get(
-            "alignment_evidence_score",
-            DEFAULT_CONFIG["alignment_evidence_score"],
-        ),
-    )
+    calculate_evidence_scores(alignments, EVIDENCE_SCORE_CONFIG)
     apply_filters(alignments, config["alignment_filter"])
     if alignments:
         write_work_unit_table(paths["table"], alignments, stage_root)
     else:
         paths["table"].unlink(missing_ok=True)
+    flank_alignments: list[MiniprotAlignment] = []
+    if flank_command is not None:
+        run_subprocess(
+            flank_command,
+            paths["flank_gff"],
+            paths["flank_stderr"],
+        )
+        extract_paf(paths["flank_gff"], paths["flank_paf"])
+        flank_alignments = parse_miniprot_output(paths["flank_gff"], work_unit)
+        for alignment in flank_alignments:
+            alignment.alignment_id = f"flank.{alignment.alignment_id}"
+        calculate_evidence_scores(flank_alignments, EVIDENCE_SCORE_CONFIG)
+        apply_filters(
+            flank_alignments,
+            config["flank_evidence"]["alignment_filter"],
+        )
+        if flank_alignments:
+            write_work_unit_table(
+                paths["flank_table"], flank_alignments, stage_root
+            )
+        else:
+            paths["flank_table"].unlink(missing_ok=True)
     status = "no_hit" if not any(
         item.filter_status == "PASS" for item in alignments
     ) else "completed"
     result = WorkUnitResult(
-        work_unit, status, alignments, [index_command, alignment_command], error=None
+        work_unit=work_unit,
+        status=status,
+        alignments=alignments,
+        commands=commands,
+        error=None,
+        flank_alignments=flank_alignments,
     )
     status_path = work_unit.work_dir.parent / "contig_manifest.json"
     write_unit_status(
@@ -1230,13 +1261,15 @@ def process_work_unit(
         status_path,
         query_hashes,
         relevant_config_hash(config),
-        config["provenance"]["hash_outputs"],
+        True,
     )
     for temporary in (
         work_unit.input_record_fasta,
         paths["paf"],
         paths["stdout"],
         paths["index"],
+        paths["flank_paf"],
+        paths["flank_stdout"],
     ):
         temporary.unlink(missing_ok=True)
     return result
@@ -1269,6 +1302,11 @@ def load_resumed_result(
         if paths["table"].is_file()
         else []
     )
+    flank_alignments = (
+        read_work_unit_table(paths["flank_table"], work_unit)
+        if paths["flank_table"].is_file()
+        else []
+    )
     return WorkUnitResult(
         work_unit=work_unit,
         status=status["status"],
@@ -1279,6 +1317,7 @@ def load_resumed_result(
         ],
         error=None,
         reused=True,
+        flank_alignments=flank_alignments,
     )
 
 
@@ -1319,7 +1358,7 @@ def record_failed_unit(
         work_unit.work_dir.parent / "contig_manifest.json",
         query_hashes,
         relevant_config_hash(config),
-        config["provenance"]["hash_outputs"],
+        True,
     )
     paths = work_unit_paths(work_unit)
     for temporary in (
@@ -1327,6 +1366,8 @@ def record_failed_unit(
         paths["paf"],
         paths["stdout"],
         paths["index"],
+        paths["flank_paf"],
+        paths["flank_stdout"],
     ):
         temporary.unlink(missing_ok=True)
     return result
@@ -1349,7 +1390,12 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
         Path(config["pipeline"]["output_root"])
     )
     pipeline_root = paths.root
-    configure_logging(pipeline_root, config["logging"]["level"], arguments.dry_run)
+    configure_stage_logging(
+        pipeline_root,
+        STAGE_NAME,
+        config["logging"]["level"],
+        dry_run=arguments.dry_run,
+    )
     fasta_files = discover_fasta_files(config, config_path)
     work_units = create_work_units(
         fasta_files,
@@ -1360,55 +1406,120 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
     executable = discover_executable(config["miniprot"]["executable"])
     tool_version = executable_version(executable)
     config["_resolved_miniprot_version"] = tool_version
+    config["_implementation_sha256"] = code_hash(SCRIPT_PATH.parent.parent)
     allocation = resolve_cpu_allocation(
         config["execution"]["total_cpus"],
         config["miniprot"]["threads"],
-        config["execution"]["maximum_parallel_work_units"],
+        config["array"]["workers_per_task"],
         len(work_units),
     )
     LOGGER.info(
         "Execution plan: files=%d records=%d total_cpus=%d "
-        "threads_per_miniprot=%d parallel_units=%d cpu_source=%s",
+        "threads_per_worker=%d parallel_units=%d cpu_source=%s",
         len(fasta_files), len(work_units), allocation.total_cpus,
-        allocation.threads_per_miniprot,
+        allocation.threads_per_worker,
         allocation.maximum_parallel_work_units, allocation.cpu_source,
     )
     query_paths = [Path(value) for value in config["inputs"]["query_fastas"]]
+    flank_source = (
+        Path(config["flank_evidence"]["query_fasta"])
+        if config["flank_evidence"]["enabled"] else None
+    )
     query_hashes = {
         str(path): sha256_file(path) for path in sorted(query_paths, key=str)
     }
-    query_fasta = pipeline_root / ".miniprot_queries.faa"
+    if flank_source is not None:
+        query_hashes[f"flank::{flank_source}"] = sha256_file(flank_source)
+    phase = getattr(arguments, "phase", "all")
+    plan_path = getattr(arguments, "array_plan", None)
+    if phase == "prepare" and plan_path is not None and plan_path.exists():
+        raise FileExistsError(f"Array plan already exists; choose a new run path: {plan_path}")
+    query_fasta = (plan_path.with_suffix(".queries.faa") if plan_path is not None
+                   else pipeline_root / ".miniprot_queries.faa")
+    flank_query_fasta = (
+        plan_path.with_suffix(".flank_queries.faa")
+        if flank_source is not None and plan_path is not None
+        else pipeline_root / ".miniprot_flank_queries.faa"
+        if flank_source is not None
+        else None
+    )
     if arguments.dry_run:
         for unit in work_units:
             _, command = build_miniprot_commands(
                 executable, config, unit, query_fasta
             )
             LOGGER.info("DRY RUN %s", shlex.join(command))
+            if flank_query_fasta is not None:
+                _, flank_command = build_miniprot_commands(
+                    executable, config, unit, flank_query_fasta
+                )
+                LOGGER.info("DRY RUN isolated flank %s", shlex.join(flank_command))
         return 0
     pipeline_root.mkdir(parents=True, exist_ok=True)
     serializable_config = {
         key: value for key, value in config.items() if not key.startswith("_")
     }
-    write_resolved_config(serializable_config, paths.resolved_config, STAGE_NAME)
-    normalize_query_fastas(query_paths, query_fasta)
+    if phase in {"all", "prepare"}:
+        write_resolved_config(serializable_config, paths.resolved_config, STAGE_NAME)
+        query_fasta.parent.mkdir(parents=True, exist_ok=True)
+        normalize_query_fastas(query_paths, query_fasta)
+        if flank_source is not None and flank_query_fasta is not None:
+            normalize_query_fastas([flank_source], flank_query_fasta)
     config_digest = relevant_config_hash(config)
+    fingerprint = {
+        "config": config_digest, "queries": query_hashes,
+        "array": config["array"],
+        "inputs": {str(p): sha256_file(p) for p in fasta_files},
+        "prepared_query_sha256": sha256_file(query_fasta),
+        "prepared_flank_query_sha256": (
+            sha256_file(flank_query_fasta)
+            if flank_query_fasta is not None else None
+        ),
+        "code": config["_implementation_sha256"],
+        "executable": str(executable),
+    }
+    if phase != "all":
+        if plan_path is None:
+            raise ValueError("--array-plan is required for array phases")
+        if phase == "prepare":
+            plan = prepare_plan(plan_path, STAGE_NAME,
+                                {u.work_unit_id: len(u.record.sequence) for u in work_units},
+                                config["array"]["work_units_per_task"], fingerprint)
+            atomic_write_json(paths.stage_manifest(STAGE_NAME), {
+                "stage": STAGE_NAME, "status": "running", "array_plan": str(plan_path),
+            })
+            LOGGER.info("Prepared %d array tasks: %s", len(plan["partitions"]), plan_path)
+            return 0
+        plan = verify_plan(plan_path, STAGE_NAME,
+                           [u.work_unit_id for u in work_units], fingerprint)
+        if phase == "worker":
+            selected = worker_keys(plan, arguments.array_index)
+            work_units = [u for u in work_units if u.work_unit_id in selected]
+        else:
+            for index in range(len(plan["partitions"])):
+                receipt = json.loads(plan_path.with_suffix(f".task_{index}.json").read_text())
+                if receipt.get("plan_sha256") != sha256_file(plan_path) or receipt.get("status") != "completed":
+                    raise ValueError(f"Array task {index} did not complete this run")
     reusable: list[WorkUnitResult] = []
     pending: list[WorkUnit] = []
     for unit in work_units:
         status_path = unit.work_dir.parent / "contig_manifest.json"
-        if config["execution"]["resume"] and resume_status_valid(
+        if (phase == "collect" or config["execution"]["resume"]) and resume_status_valid(
             unit,
             status_path,
             query_hashes,
             config_digest,
-            config["provenance"]["verify_existing_outputs_on_resume"],
+            True,
         ):
             reusable.append(load_resumed_result(unit, pipeline_root))
-            LOGGER.info("Reusing completed work unit %s", unit.work_unit_id)
+            LOGGER.debug("Reusing completed work unit %s", unit.work_unit_id)
         else:
+            if phase == "collect":
+                raise ValueError(f"Cannot collect incomplete/changed Miniprot unit {unit.work_unit_id}")
             pending.append(unit)
     worker = lambda unit: process_work_unit(
-        unit, executable, query_fasta, query_hashes, config, pipeline_root
+        unit, executable, query_fasta, query_hashes, config, pipeline_root,
+        flank_query_fasta=flank_query_fasta,
     )
     successes, failures = execute_parallel(
         pending,
@@ -1440,14 +1551,31 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
                 )
             )
     results.sort(key=lambda result: result.work_unit.work_unit_id)
+    if phase == "worker":
+        failed = any(item.status == "failed" for item in results)
+        summary = {"samples_processed": len({u.record.sample for u in work_units}),
+                   "work_units": len(results), "raw_alignments": sum(len(r.alignments) for r in results),
+                   "passing_alignments": sum(r.passing_count for r in results),
+                   "work_units_resumed": sum(r.reused for r in results),
+                   "work_units_failed": sum(r.status == "failed" for r in results)}
+        atomic_write_json(plan_path.with_suffix(f".task_{arguments.array_index}.json"), {
+            "plan_sha256": sha256_file(plan_path),
+            "status": "failed" if failed else "completed",
+            "summary": summary,
+        })
+        LOGGER.info("Array worker end: %s", summary)
+        return 1 if failed else 0
     cleanup_audit = cleanup_unsupported_contigs(
         results,
         paths,
         config["cleanup_no_hit_contigs"]["enabled"],
     )
-    query_fasta.unlink(missing_ok=True)
-    hash_inputs = config["provenance"]["hash_inputs"]
-    hash_outputs = config["provenance"]["hash_outputs"]
+    if phase == "all":
+        query_fasta.unlink(missing_ok=True)
+        if flank_query_fasta is not None:
+            flank_query_fasta.unlink(missing_ok=True)
+    hash_inputs = True
+    hash_outputs = True
     input_provenance = [
         asdict(file_provenance(path, pipeline_root, hash_inputs))
         for path in fasta_files
@@ -1456,6 +1584,10 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
         asdict(file_provenance(path, pipeline_root, hash_inputs))
         for path in sorted(query_paths, key=str)
     ]
+    flank_provenance = (
+        asdict(file_provenance(flank_source, pipeline_root, hash_inputs))
+        if flank_source is not None else None
+    )
     result_by_key = {result.work_unit.work_unit_id: result for result in results}
     manifest_entries = []
     for unit in work_units:
@@ -1484,6 +1616,12 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
         "raw_alignments": sum(len(item.alignments) for item in results),
         "passing_alignments": sum(item.passing_count for item in results),
         "rejected_alignments": sum(item.rejected_count for item in results),
+        "raw_flank_alignments": sum(
+            len(item.flank_alignments) for item in results
+        ),
+        "passing_flank_alignments": sum(
+            item.passing_flank_count for item in results
+        ),
         "supported_contigs": len({
             (
                 item.work_unit.record.sample,
@@ -1513,7 +1651,11 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
         },
         "upstream": None,
         "software": collect_software_versions(repository_root, tool_version),
-        "inputs": {"fasta_files": input_provenance, "query_fastas": query_provenance},
+        "inputs": {
+            "fasta_files": input_provenance,
+            "query_fastas": query_provenance,
+            "flank_query_fasta": flank_provenance,
+        },
         "outputs": {
             "root": str(pipeline_root),
             "required_files": [asdict(file_provenance(

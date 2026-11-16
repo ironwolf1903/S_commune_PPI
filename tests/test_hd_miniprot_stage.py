@@ -18,7 +18,6 @@ SRC = REPOSITORY / "scripts"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from hd_gene_prediction.common.config import load_config
 from hd_gene_prediction.common.fasta import parse_fasta_records, write_single_fasta
 from hd_gene_prediction.common.models import MiniprotAlignment, WorkUnit, WorkUnitResult
 from hd_gene_prediction.common.provenance import (
@@ -192,7 +191,6 @@ class MiniprotStageTests(unittest.TestCase):
                 "minimum_relative_score": 0.8,
                 "minimum_query_coverage_for_output": 0.2,
                 "frameshift_stop_penalty": 23,
-                "extra_args": [],
             },
             "alignment_filter": {
                 "minimum_identity": 0.25,
@@ -202,7 +200,6 @@ class MiniprotStageTests(unittest.TestCase):
                 "maximum_stop_codons": 0,
                 "maximum_intron_bp": 1000,
             },
-            "provenance": {"hash_outputs": True},
         }
 
         def fake_command(command, stdout_path, stderr_path, cwd=None):
@@ -232,6 +229,71 @@ class MiniprotStageTests(unittest.TestCase):
         self.assertTrue((unit.work_dir.parent / "contig_manifest.json").is_file())
         self.assertFalse((self.root / "hd_gene_prediction/status").exists())
 
+    def test_flank_queries_write_only_isolated_stage01_outputs(self) -> None:
+        unit = self.make_unit()
+        query = self.root / "query.faa"
+        flank = self.root / "flank.faa"
+        query.write_text(">q\nAAAA\n", encoding="utf-8")
+        flank.write_text(">f sublocus=A_alpha ref_flank=left ref_dist_rank=1\nAAAA\n", encoding="utf-8")
+        config = {
+            "miniprot": {
+                "threads": 1, "splice_model": 1,
+                "maximum_intron_bp": 1000,
+                "maximum_secondary_alignments": 50,
+                "maximum_output_alignments": 50,
+                "minimum_relative_score": 0.8,
+                "minimum_query_coverage_for_output": 0.2,
+                "frameshift_stop_penalty": 23,
+            },
+            "alignment_filter": {
+                "minimum_identity": 0.25,
+                "minimum_query_coverage": 0.2,
+                "minimum_aligned_query_aa": 1,
+                "maximum_frameshifts": 2,
+                "maximum_stop_codons": 0,
+                "maximum_intron_bp": 1000,
+            },
+            "flank_evidence": {
+                "enabled": True,
+                "query_fasta": str(flank),
+                "alignment_filter": {
+                    "minimum_identity": 0.25,
+                    "minimum_query_coverage": 0.2,
+                    "minimum_aligned_query_aa": 1,
+                    "maximum_frameshifts": 0,
+                    "maximum_stop_codons": 0,
+                    "maximum_intron_bp": 1000,
+                },
+            },
+        }
+
+        def fake_command(command, stdout_path, stderr_path, cwd=None):
+            del cwd
+            stdout_path.parent.mkdir(parents=True, exist_ok=True)
+            stdout_path.write_text(
+                "##gff-version 3\n" if "--gff" in command else "",
+                encoding="utf-8",
+            )
+            stderr_path.write_text("", encoding="utf-8")
+
+        hashes = {
+            str(query): sha256_file(query),
+            f"flank::{flank}": sha256_file(flank),
+        }
+        with patch.object(STAGE, "run_subprocess", side_effect=fake_command):
+            result = STAGE.process_work_unit(
+                unit, Path("/mock/miniprot"), query, hashes, config,
+                self.root / "hd_gene_prediction", flank_query_fasta=flank,
+            )
+        self.assertEqual(result.status, "no_hit")
+        self.assertTrue((unit.work_dir / "miniprot.gff").is_file())
+        self.assertTrue((unit.work_dir / "flank_miniprot.gff").is_file())
+        manifest = json.loads(
+            (unit.work_dir.parent / "contig_manifest.json").read_text()
+        )["stages"]["01_miniprot"]
+        self.assertIn("flank_miniprot_gff", manifest["outputs"])
+        self.assertNotIn("flank_alignments", manifest["outputs"])
+
     def test_parsing_one_passing_alignment(self) -> None:
         """Parse Target coordinates, PAF metrics, and a passing transcript."""
         unit = self.make_unit()
@@ -249,7 +311,7 @@ class MiniprotStageTests(unittest.TestCase):
         alignments = STAGE.parse_miniprot_output(output, unit)
         STAGE.calculate_evidence_scores(
             alignments,
-            STAGE.DEFAULT_CONFIG["alignment_evidence_score"],
+            STAGE.EVIDENCE_SCORE_CONFIG,
         )
         STAGE.apply_filters(
             alignments,
@@ -464,7 +526,6 @@ class MiniprotStageTests(unittest.TestCase):
         config = {
             "miniprot": {"threads": 1},
             "alignment_filter": {"minimum_identity": 0.25},
-            "provenance": {"hash_outputs": True},
         }
         query_hashes = {"query.faa": "abc"}
         result = WorkUnitResult(unit, "no_hit")
@@ -508,7 +569,7 @@ class MiniprotStageTests(unittest.TestCase):
             }),
             encoding="utf-8",
         )
-        config = load_config(config_path)
+        config = STAGE.load_config(config_path)
         self.assertEqual(Path(config["inputs"]["query_fastas"][0]), query.resolve())
         self.assertEqual(
             Path(config["pipeline"]["output_root"]),

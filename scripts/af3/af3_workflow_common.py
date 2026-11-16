@@ -324,6 +324,22 @@ def clean_successful_batch_input(batch_dir: str | Path) -> None:
         shutil.rmtree(input_dir)
 
 
+def cleanup_temporary_tree(path: str | Path, expected_name: str) -> None:
+    """Remove a stage-owned temporary root and its empty shared parent."""
+
+    root = Path(path).expanduser().resolve(strict=False)
+    if root.name != expected_name:
+        raise AF3WorkflowError(
+            f"refusing temporary cleanup outside {expected_name!r}: {root}"
+        )
+    if root.exists():
+        shutil.rmtree(root)
+    try:
+        root.parent.rmdir()
+    except OSError:
+        pass
+
+
 def run_logged_command(command: Sequence[str], log_path: Path) -> int:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("a", encoding="utf-8") as handle:

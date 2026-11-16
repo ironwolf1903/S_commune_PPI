@@ -1,0 +1,21 @@
+stage: 01_input_preparation
+settings:
+  active_probability: 0.80
+  active_plddt: 65.0
+  min_active_residues: 1
+  max_active_residues: 15
+  passive_mode: threshold_neighbor
+  passive_probability: 0.0
+  passive_plddt: 50.0
+  passive_radius_angstrom: 6.5
+  mvn_target_mode: selected_candidates
+  plddt_consistency_tolerance: 0.10
+  mvn_required_fraction: 0.25
+  restraint_distance_angstrom: 8.0
+slurm:
+  environment: scommune-colabdock
+  partition: lrz-cpu
+  qos: cpu
+  cpus: 2
+  memory: 4G
+  time: '00:30:00'

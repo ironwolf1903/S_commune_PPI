@@ -1,0 +1,21 @@
+schema_version: 1
+output_root: ../../../data/docking/colabdock
+
+inputs:
+  proteins: input_tables/pilot_proteins.tsv
+  known_interactions: input_tables/pilot_known_interactions.tsv
+  pesto: ../../../data/structure_annotation/pesto/tables/all/pesto_all_residues.tsv
+
+models:
+  af2: ../../../data/af2/model
+
+stage_yamls:
+  01_input_preparation: stage_yamls/01_input_preparation.yaml
+  02_prediction: stage_yamls/02_prediction.yaml
+  03_scoring: stage_yamls/03_scoring.yaml
+  04_analysis: stage_yamls/04_analysis.yaml
+
+slurm:
+  cluster: null
+  account: null
+  mail_type: NONE

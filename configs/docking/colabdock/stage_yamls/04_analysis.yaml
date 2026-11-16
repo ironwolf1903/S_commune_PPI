@@ -1,0 +1,47 @@
+stage: 04_analysis
+settings:
+  rule_order:
+    - cross_sublocus_negative
+    - same_hd_type_negative
+    - same_allele_negative
+    - singleton_allele_opposite_hd_positive
+    - nonself_opposite_hd_positive
+  rules:
+    cross_sublocus_negative: {enabled: true}
+    same_hd_type_negative: {enabled: true}
+    same_allele_negative: {enabled: true}
+    singleton_allele_opposite_hd_positive: {enabled: true}
+    nonself_opposite_hd_positive: {enabled: false}
+  formats: [png]
+  dpi: 180
+  histogram_bins: 16
+  pca_features:
+    - delta_g_median
+    - iptm_median
+    - interface_plddt_mean_median
+    - contact_count_median
+    - buried_surface_area_median
+    - restraint_error_mean_median
+  plots:
+    heatmap_delta_g: true
+    heatmap_pkd: true
+    heatmap_iptm: true
+    distribution_delta_g: true
+    distribution_pkd: true
+    distribution_iptm: true
+    distribution_interface_plddt: true
+    iptm_vs_delta_g: true
+    bsa_vs_delta_g: true
+    interface_plddt_vs_delta_g: true
+    contacts_vs_delta_g: true
+    restraint_error_vs_delta_g: true
+    restraint_satisfaction_vs_delta_g: true
+    top_model_variability: true
+    pca: true
+slurm:
+  environment: hdockking
+  partition: lrz-cpu
+  qos: cpu
+  cpus: 2
+  memory: 8G
+  time: '01:00:00'

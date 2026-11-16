@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 SRC = Path(__file__).parents[1] / "scripts"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
@@ -511,6 +513,38 @@ class RenameAndSaveStageTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["input_fasta"], str(fasta))
 
+    def test_stage05_writes_shared_provenance_manifest(self) -> None:
+        pipeline = self.root / "pipeline/hd_gene_prediction"
+        paths = STAGE.PipelinePaths(pipeline)
+        paths.resolved_config.parent.mkdir(parents=True)
+        paths.resolved_config.write_text("schema_version: '2.0'\n", encoding="utf-8")
+        config_path = self.root / "rename.yaml"
+        config_path.write_text("logging: {level: INFO}\n", encoding="utf-8")
+        config = self.config(pipeline / "renamed_final")
+        outputs = []
+        for relative in (
+            "matAa/mat_Aa.renamed.faa", "matAb/mat_Ab.renamed.faa",
+            "rename_report.tsv", "instance_assignments.tsv",
+        ):
+            path = Path(config["output"]["repository"]) / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("fixture\n", encoding="utf-8")
+            outputs.append(path)
+        manifest_path = STAGE.write_stage_manifest(
+            config,
+            config_path,
+            paths,
+            STAGE.RunSummary(samples_processed=1, fasta_records_read=1),
+            outputs,
+            "2026-01-01T00:00:00Z",
+        )
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["stage"], "05_rename_and_save")
+        self.assertEqual(payload["summary"]["samples_processed"], 1)
+        self.assertTrue(all(
+            entry["sha256"] for entry in payload["outputs"]["required_files"]
+        ))
+
     def test_identical_final_id_collision_is_fatal_before_output(self) -> None:
         """Reject duplicate proposed IDs even when their sequences are equal."""
         fasta = self.root / "duplicate.faa"
@@ -576,11 +610,13 @@ class RenameAndSaveStageTests(unittest.TestCase):
         self.assertEqual(Path(loaded["input"]["fasta"]), self.fasta)
         self.assertEqual(Path(loaded["output"]["repository"]), self.root / "export")
 
-        payload = STAGE.yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        payload = yaml.safe_load(config_path.read_text(encoding="utf-8"))
         payload["biological_filter"] = {"enabled": True}
         invalid = self.root / "config/invalid.yaml"
-        invalid.write_text(STAGE.yaml.safe_dump(payload), encoding="utf-8")
-        with self.assertRaisesRegex(STAGE.RenameStageError, "unknown keys"):
+        invalid.write_text(yaml.safe_dump(payload), encoding="utf-8")
+        with self.assertRaisesRegex(
+            STAGE.RenameStageError, "unknown configuration key"
+        ):
             STAGE.load_config(invalid)
 
 

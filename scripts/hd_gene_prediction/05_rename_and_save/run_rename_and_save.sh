@@ -6,14 +6,11 @@
 #SBATCH --mem-per-cpu=2048M
 #SBATCH --time=00:15:00
 #SBATCH --job-name=hd_rename_save
-#SBATCH --output=SLURM/gene_prediction/rename_save_%j.out
+#SBATCH --output=SLURM/gene_prediction/%x_%j.out
+#SBATCH --error=SLURM/gene_prediction/%x_%j.err
 #SBATCH --mail-type=NONE
 
 set -euo pipefail
-
-# Stage 05 resolves genomic instances, then renames and exports Stage-04 proteins.
-# Submit with:
-#   sbatch scripts/hd_gene_prediction/05_rename_and_save/run_rename_and_save.sh
 
 if [[ $# -ne 0 ]]; then
     echo "run_rename_and_save.sh accepts no arguments." >&2
@@ -21,53 +18,30 @@ if [[ $# -ne 0 ]]; then
 fi
 
 ENV_FILE="/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/scripts/configuration/env.sh"
-if [[ ! -f "${ENV_FILE}" ]]; then
-    echo "Required environment file not found: ${ENV_FILE}" >&2
-    exit 1
-fi
-
+[[ -f "${ENV_FILE}" ]] || { echo "Required environment file not found: ${ENV_FILE}" >&2; exit 1; }
 # shellcheck source=/dev/null
 source "${ENV_FILE}"
+: "${PROJECT_ROOT:?PROJECT_ROOT is not set}"
+: "${HD_GENE_PREDICTION_ENV:?HD_GENE_PREDICTION_ENV is not set}"
+conda activate "${HD_GENE_PREDICTION_ENV}"
 
-: "${PROJECT_ROOT:?PROJECT_ROOT is not set by ${ENV_FILE}}"
-: "${CONDA_ROOT:?CONDA_ROOT is not set by ${ENV_FILE}}"
-
-if [[ -n "${HD_GENE_PREDICTION_ENV:-}" ]]; then
-    PIPELINE_ENV="${HD_GENE_PREDICTION_ENV}"
-elif [[ -n "${MINIPROT_ENV:-}" ]]; then
-    PIPELINE_ENV="${MINIPROT_ENV}"
-else
-    echo "Neither HD_GENE_PREDICTION_ENV nor MINIPROT_ENV is configured." >&2
-    exit 1
-fi
-
+# shellcheck source=/dev/null
+source "${PROJECT_ROOT}/scripts/hd_gene_prediction/slurm_common.sh"
 CONFIG_PATH="${PROJECT_ROOT}/configs/hd_gene_prediction/stage_yamls/rename_and_save.yaml"
 PYTHON_SCRIPT="${PROJECT_ROOT}/scripts/hd_gene_prediction/05_rename_and_save/run_rename_and_save.py"
+OUTPUT_ROOT="${PROJECT_ROOT}/data/hd_gene_prediction"
+REPOSITORY="${OUTPUT_ROOT}/renamed_final"
+export HD_STAGE="05_rename_and_save"
+export HD_OUTPUT_DIRECTORY="${REPOSITORY}"
+export HD_STAGE_MANIFEST="${OUTPUT_ROOT}/manifests/05_rename_and_save.json"
+export HD_PIPELINE_LOG="${OUTPUT_ROOT}/logs/05_rename_and_save/run_${SLURM_JOB_ID:-interactive}.log"
 
-for required_file in "${CONFIG_PATH}" "${PYTHON_SCRIPT}"; do
-    if [[ ! -f "${required_file}" ]]; then
-        echo "Required file not found: ${required_file}" >&2
-        exit 1
-    fi
-done
-
-conda activate "${PIPELINE_ENV}"
-
-export OMP_NUM_THREADS=1
-export MKL_NUM_THREADS=1
-export OPENBLAS_NUM_THREADS=1
-export NUMEXPR_NUM_THREADS=1
-
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 cd "${PROJECT_ROOT}"
-
-echo "Stage: 05_rename_and_save"
-echo "Configuration: ${CONFIG_PATH}"
-echo "Conda environment: ${PIPELINE_ENV}"
-echo "Python executable: $(command -v python)"
-echo "Slurm job ID: ${SLURM_JOB_ID:-not_running_under_slurm}"
-echo "Host: $(hostname)"
-echo "Started: $(date --iso-8601=seconds)"
-
-python "${PYTHON_SCRIPT}" --config "${CONFIG_PATH}"
-
-echo "Completed: $(date --iso-8601=seconds)"
+hd_job_start "${HD_STAGE}" "${CONFIG_PATH}" \
+    "${OUTPUT_ROOT}/run_config.resolved.yaml" \
+    "${OUTPUT_ROOT}/final/final_HD_all.faa" "${REPOSITORY}"
+hd_install_exit_trap
+hd_require_file "${CONFIG_PATH}" "Configuration"
+hd_require_file "${PYTHON_SCRIPT}" "Stage script"
+hd_run python "${PYTHON_SCRIPT}" --config "${CONFIG_PATH}"

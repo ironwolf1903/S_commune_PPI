@@ -1,10 +1,10 @@
 # Allele definition
 
 This utility assigns *Schizophyllum commune* mating-type `mat_Aa` and
-`mat_Ab` allele identities from the current pooled embedding clusters. It does
+`mat_Ab` allele identities from selected class-specific native HDBSCAN runs. It does
 not contain an allele-to-cluster lookup: known signatures are reconstructed on
 every run by exactly joining the curated reference proteins in `sources.tsv`
-to `cluster_assignments.tsv`.
+to their `cluster_assignments.tsv` files.
 
 ## Biological model
 
@@ -16,32 +16,45 @@ duplicate joins, biological-class conflicts, noise references, and signature
 collisions are retained in the audits. Noise or ambiguous reference
 signatures are never used for automatic known-allele assignment.
 
-An allele is a genomic sublocus instance, not an individual protein. The
-grouping key is:
+An allele is a genomic sublocus instance, not an individual protein. For the
+renamed production FASTAs, the grouping key is:
 
 ```text
-sample + inferred_sublocus + existing_instance_suffix
+sample + inferred_sublocus + instance_label
 ```
 
-The existing instance suffix is the terminal `tiN` or `aiN` on the strain
-token; it is empty for a simple sample. All configured FASTAs form one logical
+`tiN` denotes a true paired genomic instance and `aiN` an artificial/unresolved
+pair or singleton assigned by Stage 05. Simple samples have a blank instance
+label. The suffix is removed only when deriving the base sample and is retained
+in the grouping key, so `ai1` and `ai2` can never be merged. All configured
+FASTAs form one logical
 prediction dataset before grouping, joining, collision checking, and
 assignment. The original FASTA path is retained for every protein.
 
 An instance may contain several HD1 and/or HD2 genes. Its signature is the
-sorted set of clusters for each type, for example:
+sorted multiset of class-namespaced clusters for each type, for example:
 
 ```text
-HD1:3,7,11|HD2:18,24
+HD1:AbH1C03,AbH1C07|HD2:AbH2C04,AbH2C04x2
 ```
 
-A complete non-noise signature is matched only against the same sublocus. One
+A non-noise signature is matched only against the same sublocus. One
 exact consistent reference match yields that known allele. A reference
 signature shared by multiple known alleles is ambiguous and remains
 unassigned. Unmatched eligible signatures receive deterministic provisional
 IDs by lexicographically sorting unique signatures separately within Aa and
-Ab (`AaNOVEL001`, `AbNOVEL001`, ...). Thus the same novel signature in several
-strains receives the same ID.
+Ab. Their numeric suffixes use the lowest available positive integers while
+skipping all numbers already used by curated reference alleles. For example,
+references `Aa1` and `Aa3` make the first two novel labels `AaNOVEL002` and
+`AaNOVEL004`. Thus a novel and known reference label never share an allele
+number, and the same novel signature in several strains receives the same ID.
+
+Raw labels from independent fits cannot collide: they are rewritten as
+`AaH1C*`, `AaH2C*`, `AbH1C*`, and `AbH2C*`, with the mapping audited in
+`cluster_id_mapping.tsv`. If any protein is HDBSCAN noise, all instances of that
+sample's affected sublocus are excluded; its other sublocus remains independently
+eligible. Single-family patterns are allowed in production because Aa1 is
+biologically HD2-only, but they are made explicit in the alerts table.
 
 ## Configuration
 
@@ -51,7 +64,12 @@ schema is strict: unknown keys are rejected.
 
 ```yaml
 inputs:
-  cluster_assignments: /path/to/cluster_assignments.tsv
+  subloci: [mat_Aa, mat_Ab]
+  cluster_assignments:
+    - /path/to/aa_hd1/cluster_assignments.tsv
+    - /path/to/aa_hd2/cluster_assignments.tsv
+    - /path/to/ab_hd1/cluster_assignments.tsv
+    - /path/to/ab_hd2/cluster_assignments.tsv
   sources: /path/to/sources.tsv
   fastas:
     - /path/to/mat_Aa.renamed.faa
@@ -59,11 +77,31 @@ inputs:
 
 output:
   directory: /path/to/allele_definition
-  write_combined_fasta: true
-  write_sublocus_fastas: true
+  write_combined_fasta: false
+  write_sublocus_fastas: false
+  plot_formats: [png, pdf]
+
+pattern_plot:
+  enabled: true
+  subloci: [mat_Ab]
+  show_cluster_ids: true
+  edge_alpha: 0.55
+  edge_linewidth: 1.8
+  edge_outward_arrows: true
+  edge_arrow_size: 14.0
+  edge_endpoint_gap: 16.0
+  edge_mode: bundled
+
+cluster_naming:
+  prefixes:
+    Aa HD1: AaH1C
+    Aa HD2: AaH2C
+    Ab HD1: AbH1C
+    Ab HD2: AbH2C
+  number_width: 2
 
 allele_assignment:
-  require_complete_signature: true
+  require_complete_signature: false
   reject_noise_for_assignment: true
   novel_prefix:
     mat_Aa: AaNOVEL
@@ -87,7 +125,10 @@ logging:
 
 Fields:
 
-- `inputs.cluster_assignments`: clustering TSV with `protein_id`,
+- `inputs.subloci`: select `mat_Aa`, `mat_Ab`, or both. Unselected reference,
+  clustering and prediction rows are omitted before assignment; unselected
+  subloci get no sublocus table, FASTA or plot.
+- `inputs.cluster_assignments`: one or more clustering TSVs with `protein_id`,
   `dataset_name`, `role`, `biological_class`, `cluster_label`, and `is_noise`.
 - `inputs.sources`: the one curated `sources.tsv`; no second reference lookup
   is needed.
@@ -95,10 +136,20 @@ Fields:
   Aa and Ab files are supported and are the production configuration.
 - `output.directory`: destination for every new table, summary, and FASTA.
 - `output.write_combined_fasta`: write `allele_assigned_all.faa`.
-- `output.write_sublocus_fastas`: write the separate Aa and Ab FASTAs.
+- `output.write_sublocus_fastas`: write one assigned-only FASTA per selected
+  sublocus. This is enabled in the current Aa-only production YAML.
+- `output.plot_formats`: plot formats (`png` and/or `pdf`).
+- `pattern_plot`: select circular allele-pattern plots, whether box labels show
+  cluster IDs, the transparency and width of shared-cluster links, and
+  `bundled` versus `all_pairs` display. HD1 links are blue and HD2 links are
+  orange. `edge_arrow_size` controls the two outward arrowheads and
+  `edge_endpoint_gap` keeps them clear of the boxes. Bundling draws a
+  deterministic connected chain per cluster to avoid an O(n²) hairball; the
+  TSV always retains every pair.
+- `cluster_naming`: collision-proof friendly namespaces for independent fits.
 - `allele_assignment.require_complete_signature`: when true, an instance
   lacking HD1 or HD2 stays unresolved; when false it may receive a provisional
-  novel ID (it cannot match an incomplete reference).
+  novel ID or match a valid single-family reference such as Aa1.
 - `allele_assignment.reject_noise_for_assignment`: when true, any noise
   protein makes the instance `unresolved_noise`; reference noise is always
   excluded. Setting false permits an explicit exploratory provisional match.
@@ -139,14 +190,55 @@ CPU-only Slurm execution (no additional arguments):
 sbatch scripts/allele_definition/run_allele_definition.sh
 ```
 
-The input FASTAs are never overwritten. For assigned records, only the initial
-`Aax` or `Abx` token is replaced. Every later identifier component—including
+The input FASTAs are never overwritten. For legacy assigned records, only the
+initial `Aax` or `Abx` token is replaced. Current accession-derived production
+IDs are retained. Every later identifier component—including
 HD type, predictor, gene/protein token, strain, `ti`/`ai`, strand `F`/`R`, and
 accession—remains byte-for-byte identical. Unresolved record IDs remain
-unchanged, and FASTA header descriptions are preserved.
+unchanged in audit tables, but unresolved proteins are omitted from the exported
+FASTAs. FASTA header descriptions are preserved.
 
 ## Outputs
 
+All names below are placed in a deterministic semantic layout (no flat copies):
+
+```text
+hdbscan_native/
+  sequences/             # assigned-only Aa and Ab FASTAs
+  tables/assignments/     # allele, strain-instance, membership and support TSVs
+  tables/relationships/   # cross-allele shared-cluster links
+  tables/references/      # reference signatures, reference membership, cluster IDs
+  tables/audits/          # alerts, validation, explicit manual exclusions
+  tables/distances/       # protein/centroid distance TSVs
+  plots/support/          # one support figure per selected sublocus
+  plots/patterns/         # circular allele gene-pattern sharing figures
+  plots/distances/        # HD-specific allele distance figures
+  provenance/            # run summary, resolved YAML, distance provenance
+```
+
+`inputs.exclude_protein_ids` is an exact-ID list, default `[]`. Every exclusion
+must exist in the selected input FASTAs or the run fails. Excluded proteins are
+removed before instance grouping, assignment, support and distance QC, and listed
+in `tables/audits/excluded_proteins.tsv`; source FASTAs and embeddings are never
+changed. The production list excludes only the incomplete Aa3-compatible
+`SAMN10864785 / ai1` HD2 instance, not other legitimate single-family alleles.
+The production YAML now selects both Aα and Aβ.
+
+Downstream tools must read `tables/assignments/allele_assignment.tsv` and
+`sequences/matAa_allele_assigned.faa` (or the Ab counterpart), rather than the
+old flat paths. Legacy outputs are archived before the first production run
+using this layout.
+
+- `matAa_sublocus_assignments.tsv`, `matAb_sublocus_assignments.tsv`: separate
+  strain-sublocus tables containing predicted genes, component clusters,
+  pattern, consistency decision, assigned allele, and support.
+- `allele_assignment_alerts.tsv`: sublocus-scoped noise exclusions and review
+  cases with an explicit action.
+- `allele_support.tsv`: unique-strain and genomic-instance counts for each pattern.
+- `matAa_allele_support.png`, `matAb_allele_support.png` (optional PDFs): separate
+  figures for selected subloci. Alleles on the y-axis, **unique strains** on the
+  x-axis. Multiple instances of one strain supporting the same allele count once.
+- `cluster_id_mapping.tsv`: raw HDBSCAN labels to friendly class-specific IDs.
 - `reference_cluster_membership.tsv`: exact per-reference joins and normalized
   source fields.
 - `reference_allele_signatures.tsv`: multi-gene known signatures and their
@@ -158,14 +250,85 @@ unchanged, and FASTA header descriptions are preserved.
 - `allele_catalog.tsv`: known and observed provisional alleles with instance
   and strain counts.
 - `allele_assignment.tsv`: protein-level original-to-renamed ID map.
+- `gene_numbering.tsv`: stable mapping from each HD-family cluster occurrence
+  to a gene slot (`HD1-1`, `HD1-2`, `HD2-1`, ...), with strain support.
+- `allele_gene_patterns.tsv`: one numbered gene box per allele pattern and
+  cluster component.
+- `shared_cluster_edges.tsv`: auditable pairs of allele gene boxes connected
+  because they share the same HD-family embedding cluster.
+- `matAb_cluster_sharing_circle.png`: radial Aβ allele catalogue. Allele names
+  sit outside their numbered HD1/HD2 boxes; curved bundled links join boxes
+  sharing a cluster. The title reports allele and displayed-link counts. PDF is optional.
 - `validation_issues.tsv`: all reported join, class, noise, duplicate, and
   collision issues with their blocking status.
 - `allele_assigned_all.faa`: optional combined assigned FASTA.
 - `matAa_allele_assigned.faa`, `matAb_allele_assigned.faa`: optional separate
-  sublocus FASTAs.
+  sublocus FASTAs. Assigned identifiers use numbered family tokens such as
+  `Ab12_HD1-2_...`; headers also record `assigned_allele`, `hd_gene`, and
+  `embedding_cluster` explicitly.
 - `run_summary.json`: reference, FASTA, instance, assignment, unresolved, and
   validation counts.
 - `run_config.resolved.yaml`: exact absolute paths and settings used.
 
 When strict validation fails, all audit TSVs, the resolved configuration, and
 the failure summary are written, but assigned FASTAs are withheld.
+
+### Stable HD gene numbering
+
+Gene numbers are inferred from cluster co-occurrence rather than FASTA order or
+strain-specific prediction order. Within each sublocus and HD family, every
+cluster occurrence is a graph node. Nodes observed together in one assigned
+allele pattern are connected and must receive different slots. Deterministic
+greedy graph colouring assigns the smallest available slot. Consequently, a
+cluster assigned `HD1-2` keeps that label in every strain, while alternative
+clusters that never coexist may reuse `HD1-2`. Repeated copies of the same
+cluster are represented as separate occurrences and cannot receive one slot.
+The complete mapping is saved, so any change caused by a future clustering run
+is visible rather than silently inferred from gene order.
+
+## Allele-centroid distance QC
+
+This optional analysis belongs to allele definition. It reads saved full-space
+coordinates without changing embeddings, clustering or allele labels:
+
+```yaml
+distance_qc:
+  enabled: true
+  metric: cosine  # cosine | euclidean
+  coordinates:
+    Aa HD1: /path/to/pooled_native/shards/AaHD1/space/coordinates.tsv
+    Aa HD2: /path/to/pooled_native/shards/AaHD2/space/coordinates.tsv
+    Ab HD1: null  # Required only when Ab and distance QC are selected.
+    Ab HD2: null
+```
+
+Rows are joined by protein ID, never row order. Missing assigned-protein vectors,
+duplicate coordinate IDs, non-finite vectors and undefined cosine comparisons
+are errors. Each centroid is the arithmetic mean of **assigned predicted
+proteins** of one allele and HD type; references and excluded predictions do not
+contribute. HD1 and HD2 are never mixed. Current production uses native pooled
+full-context pre-homeodomain embeddings and Euclidean distance, matching its clustering metric—not display
+PCA/UMAP/t-SNE coordinates.
+
+For each selected sublocus and HD type:
+
+- `matAa_HD1_allele_distances.png` (and HD2/Ab equivalents): paired horizontal
+  box-and-dot plots of distance to the **own allele centroid excluding the focal
+  protein**, versus distance to the **nearest other allele centroid**. Each dot
+  is a protein. A singleton's own-allele comparison is undefined, not zero.
+- `matAa_HD1_centroid_distances.png`: one row per allele with distances to all
+  other same-HD allele centroids, highlighting and naming the nearest.
+- `allele_distance_proteins.tsv`: own leave-one-out, all other-allele and
+  nearest-other protein-to-centroid comparisons.
+- `allele_centroid_distances.tsv`: each unordered allele-centroid pair once.
+- `allele_distance_summary.tsv`: protein/strain counts, mean within-allele
+  distinct-protein pair distance and median own/nearest-other centroid distances.
+- `allele_centroids.tsv`: the calculated centroid vectors.
+- `allele_distance_provenance.json`: source paths, SHA256 checksums, dimensions,
+  metric and comparison definitions.
+
+These are protein-weighted descriptive distributions, not independent strain
+replicates or statistical tests. Alleles already come from this embedding space,
+so separation is **not independent validation**. Different allele patterns may
+share an HD component; a small or zero cross-allele HD distance is not necessarily
+an error. These QC distances do not change allele assignments.

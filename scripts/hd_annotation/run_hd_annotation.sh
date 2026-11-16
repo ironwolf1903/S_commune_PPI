@@ -1,11 +1,11 @@
 #!/bin/bash
 #SBATCH --get-user-env
-#SBATCH --partition=lrz-dgx-1-p100x8
+#SBATCH --partition=lrz-hpe-p100x4,lrz-dgx-1-v100x8,lrz-dgx-1-p100x8
 #SBATCH --job-name=hd_annotation
 #SBATCH --gres=gpu:1
-#SBATCH --mem=30G
-#SBATCH --cpus-per-task=10
-#SBATCH --time=08:00:00
+#SBATCH --mem=12G
+#SBATCH --cpus-per-task=8
+#SBATCH --time=04:00:00
 #SBATCH --mail-type=NONE
 #SBATCH --output=SLURM/hd_annotation/hd_annotation_%j.out
 

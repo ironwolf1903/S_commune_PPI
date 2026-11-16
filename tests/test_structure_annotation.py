@@ -25,11 +25,10 @@ CONVERTER_PATH = (
     ROOT
     / "scripts"
     / "structure_annotation"
-    / "pdb_conversion"
-    / "convert_af3_to_pdb.py"
+    / "dssp"
+    / "conversion.py"
 )
 DSSP_PATH = ROOT / "scripts" / "structure_annotation" / "dssp" / "run_dssp.py"
-CONVERSION_SCRIPT = CONVERTER_PATH.with_name("run_pdb_conversion.sh")
 DSSP_SCRIPT = DSSP_PATH.with_name("run_dssp.sh")
 
 
@@ -95,10 +94,11 @@ def write_cif(
 
 def config_payload(tmp_path: Path, roots: list[Path]) -> dict[str, Any]:
     return {
+        "stage": "dssp",
         "inputs": {"af3_output_dirs": [str(path) for path in roots]},
         "paths": {
-            "pdb_output_dir": str(tmp_path / "annotation" / "pdb" / "structures"),
-            "pdb_manifest_dir": str(tmp_path / "annotation" / "pdb" / "manifests"),
+            "structure_dir": str(tmp_path / "annotation" / "dssp" / "structures"),
+            "temporary_dir": str(tmp_path / "annotation" / "dssp" / "tmp"),
             "dssp_raw_dir": str(tmp_path / "annotation" / "dssp" / "raw"),
             "dssp_table_dir": str(tmp_path / "annotation" / "dssp" / "tables"),
             "dssp_manifest_dir": str(tmp_path / "annotation" / "dssp" / "manifests"),
@@ -111,7 +111,10 @@ def config_payload(tmp_path: Path, roots: list[Path]) -> dict[str, Any]:
             "fail_on_conversion_error": True,
             "fail_on_dssp_error": True,
         },
-        "logging": {"level": "INFO"},
+        "logging": {
+            "level": "INFO",
+            "log_file": str(tmp_path / "annotation" / "dssp.log"),
+        },
     }
 
 
@@ -121,7 +124,19 @@ def load_test_config(tmp_path: Path, roots: list[Path]) -> dict[str, Any]:
         yaml.safe_dump(config_payload(tmp_path, roots), sort_keys=False),
         encoding="utf-8",
     )
-    return CONVERSION.load_config(config_path)
+    return DSSP.load_config(config_path, "dssp")
+
+
+def conversion_config(config: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "inputs": config["inputs"],
+        "paths": {
+            "pdb_output_dir": config["paths"]["structure_dir"],
+            "pdb_manifest_dir": config["paths"]["dssp_manifest_dir"],
+        },
+        "conversion": config["conversion"],
+        "validation": config["validation"],
+    }
 
 
 def read_tsv(path: Path) -> list[dict[str, str]]:
@@ -240,13 +255,13 @@ def test_conversion_run_writes_mapping_and_manifest(tmp_path: Path) -> None:
     root = tmp_path / "batch"
     write_cif(root / "target" / "target_model.cif")
     config = load_test_config(tmp_path, [root])
-    summary = CONVERSION.run_conversion(config)
+    summary = CONVERSION.run_conversion(conversion_config(config))
     assert summary == {"discovered": 1, "converted": 1, "skipped": 0, "failed": 0}
     mapping = read_tsv(
-        Path(config["paths"]["pdb_manifest_dir"]) / "pdb_residue_mapping.tsv"
+        Path(config["paths"]["dssp_manifest_dir"]) / "pdb_residue_mapping.tsv"
     )
     manifest = read_tsv(
-        Path(config["paths"]["pdb_manifest_dir"])
+        Path(config["paths"]["dssp_manifest_dir"])
         / "pdb_conversion_manifest.tsv"
     )
     assert len(mapping) == 2
@@ -260,8 +275,8 @@ def test_strict_shared_yaml_rejects_unknown_keys(tmp_path: Path) -> None:
     payload["dssp"]["invented"] = True
     config_path = tmp_path / "structure.yaml"
     config_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
-    with pytest.raises(CONVERSION.StructureAnnotationError, match="unknown keys"):
-        CONVERSION.load_config(config_path)
+    with pytest.raises(DSSP.StructureAnnotationError, match="unknown keys"):
+        DSSP.load_config(config_path, "dssp")
 
 
 def test_converted_pdb_discovery_and_version_specific_command(tmp_path: Path) -> None:
@@ -318,7 +333,6 @@ def test_annotation_run_produces_aggregate_table(tmp_path: Path) -> None:
     root = tmp_path / "batch"
     write_cif(root / "target" / "target_model.cif")
     config = load_test_config(tmp_path, [root])
-    CONVERSION.run_conversion(config)
     raw = dssp_output("H", "E")
 
     def fake_runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
@@ -326,8 +340,17 @@ def test_annotation_run_produces_aggregate_table(tmp_path: Path) -> None:
             return subprocess.CompletedProcess(command, 0, "mkdssp version 4.4.0\n", "")
         return subprocess.CompletedProcess(command, 0, raw, "")
 
-    summary = DSSP.run_annotations(config, runner=fake_runner)
-    assert summary == {"discovered": 1, "annotated": 1, "skipped": 0, "failed": 0}
+    summary = DSSP.run_pipeline(config, runner=fake_runner)
+    assert summary == {
+        "discovered": 1,
+        "converted": 1,
+        "conversion_skipped": 0,
+        "annotated": 1,
+        "dssp_skipped": 0,
+        "failed": 0,
+    }
+    assert not Path(config["paths"]["temporary_dir"]).exists()
+    assert (Path(config["paths"]["structure_dir"]) / "target.pdb").exists()
     master = read_tsv(
         Path(config["paths"]["dssp_table_dir"]) / "dssp_all_residues.tsv"
     )
@@ -365,14 +388,9 @@ def test_failed_dssp_command_does_not_create_successful_table(tmp_path: Path) ->
     assert not (tmp_path / "raw" / "target.dssp").exists()
 
 
-def test_batch_wrappers_are_fixed_cpu_jobs_and_dssp_activates_dssp() -> None:
-    conversion = CONVERSION_SCRIPT.read_text(encoding="utf-8")
+def test_merged_dssp_wrapper_is_a_fixed_cpu_job() -> None:
     dssp = DSSP_SCRIPT.read_text(encoding="utf-8")
-    for script in (conversion, dssp):
-        assert "if [[ $# -ne 0 ]]" in script
-        assert "#SBATCH --partition=biohpc_gen_normal" in script
-        assert "#SBATCH --gres=gpu" not in script
-        assert 'CONFIG_PATH="${REPO_ROOT}/configs/structure_annotation.yaml"' in script
-    assert 'conda activate "${ScPPIenv}"' in conversion
-    assert 'readonly DSSP_ENV="dssp"' in dssp
-    assert 'conda activate "${DSSP_ENV}"' in dssp
+    assert "#SBATCH --partition=biohpc_gen_normal" in dssp
+    assert "#SBATCH --gres=gpu" not in dssp
+    assert "configs/structure_annotation/dssp.yaml" in dssp
+    assert '"${DSSP_ENV:-dssp}"' in dssp

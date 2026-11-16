@@ -1,106 +1,169 @@
-# Stage 03: candidate metadata and optional AUGUSTUS evidence
+# Stage 03: minimal structural evidence
 
-Stage 03 reads accepted stage-01 parent alignments and selected stage-02
-candidates. It does not run an external program. For every selected candidate
-it deterministically calculates strand-aware terminal expansion and writes
-`candidate_metadata.tsv`. This table—not a GFF feature—is the contract consumed
-by stage 04. It contains the core and expanded zero-based half-open intervals,
-strand, score, parent alignment IDs, support count, and expansion diagnostics.
+Stage 03 converts already selected Miniprot alignments into a deliberately
+small AUGUSTUS evidence vocabulary:
 
 ```text
-miniprot evidence -> stage-02 candidate -> stage-03 candidate metadata
-                                      \-> optional AUGUSTUS hints.gff3
+selected Miniprot alignments -> CDSpart + intron [+ strict start]
 ```
 
-Turning any hint type off leaves candidate metadata unchanged.
+It neither rescales protein evidence into priority bins nor emits donor,
+acceptor, stop, genicpart, or irpart features. Candidate and neighborhood
+identity remain authoritative from Stage 02.
 
-## Independent hint controls
-
-- `alignments.enabled` controls `CDSpart`. `alignments.use` is `all` or a
-  positive integer. Ranking is by fewer internal stops, fewer frameshifts,
-  higher identity, higher query coverage, longer aligned query, higher optional
-  alignment score, then stable parent ID. All CDS children of one selected
-  parent retain one parent-specific `grp`; different parents never share one.
-  Values such as `"3"`, floats, zero, and negative integers are rejected.
-- `intron.enabled` controls exact gaps between consecutive CDS blocks from the
-  same selected parent. It never bridges parents.
-- `genicpart.enabled` controls candidate occupancy evidence. `expanded_only`
-  emits one expanded-interval hint at the unchanged candidate score.
-  `core_and_expanded` emits a full-score core and an expanded hint scored as
-  `core_score * expanded_score_fraction`.
-- `irpart.enabled` controls inferred intergenic evidence after expansion.
-  `irpart` receives conservative extrinsic bonuses because absence of a gene is
-  inferred, whereas `CDSpart` and candidate occupancy are protein-supported.
-
-Adaptive expansion is configured separately from `genicpart`, so expansion and
-candidate identity exist even when no genicpart is emitted. All passing member
-alignments remain support provenance, but one complete parent alignment—not a
-CDS child and not the most extreme terminal coordinate—controls both boundary
-projections. Reliable alignments are filtered first using the existing evidence
-score, coverage, identity, and PASS requirements. The representative is then
-ranked by fewer stops, fewer frameshifts, a configurable
-`identity_weight * identity + query_coverage_weight * query_coverage`
-composite, longer aligned query, higher alignment score, and stable ID. The
-production weights are 0.5/0.5 and must sum to 1.0. Thus a weak cross-hit
-reaching query position 1 cannot suppress expansion from a stronger parent.
-
-Query and genomic coordinates are zero-based half-open internally and in the
-explicitly suffixed expansion-audit columns; GFF3 alone is rendered one-based
-inclusive. For representative query length `L`, start `q_s` and exclusive end
-`q_e`:
+Each selected candidate ranks its passing parent alignments by the weighted
+mean of Miniprot identity and query coverage (both 0–1 fractions):
 
 ```text
-missing_N_aa = q_s
-missing_C_aa = L - q_e
-x = missing_terminal_aa / L
-f(x) = (1 - exp(-k*x)) / (1 - exp(-k))
-intron_allowance = I_max * f(x)
-projection = 3 * missing_terminal_aa + boundary_uncertainty + intron_allowance
-capped_projection = min(ceil(projection), maximum_expansion_bp)
+selection_score = (identity_weight × identity + coverage_weight × query_coverage)
+                  / (identity_weight + coverage_weight)
 ```
 
-The smooth function is monotonic, satisfies `f(0)=0` and `f(1)=1`, and models
-bounded genomic uncertainty rather than an actual intron count.
-`dynamic_intron_allowance.maximum_bp` caps only the uncertainty component;
-`maximum_expansion_bp` caps coding, boundary, and intronic projection distance
-together. Each projection starts at the same representative alignment's exact
-CDS span used with its query coordinates: plus-strand N/C use CDS start/end;
-minus-strand N/C use CDS end/start. It is never subtracted from or added to the
-aggregated Stage-02 core directly.
+Aa and Ab independently choose `mode: fixed_top_n` or `mode: adaptive_bins`
+under `hints.selection`. Fixed mode always retains at most `top_n`. Adaptive
+mode compares the single best-ranked parent's identity and coverage against the
+configured bins in list order; both minima must be met, and the first matching
+bin supplies the candidate's parent limit. The final bin must be a zero/zero
+catch-all. `top_n` remains a hard ceiling for every adaptive bin.
 
-The representative-projected interval is unioned with the Stage-02 core. Only
-the portion of a predicted boundary lying outside that existing core becomes a
-new expansion request. A projection contained by the core requests zero new
-bases. Contig clipping and internal neighbor competition operate on these
-beyond-core requests, so sequence already covered by another candidate-member
-alignment is never counted twice.
+The production adaptive bins retain one parent at identity ≥0.90 and coverage
+≥0.95, two at ≥0.70/≥0.85, three at ≥0.50/≥0.70, and otherwise at
+most five. Thus a 93%-identity, 100%-coverage best parent emits one alignment
+group. This only changes the number of retained groups; it does not perform
+splice-chain concordance filtering.
+
+Weights must be finite and nonnegative, with a positive sum; they are
+normalized, so `0.7/0.3` and `70/30` are equivalent. `top_n` and every bin cap
+are positive integers. Missing identity contributes zero. Exact score ties use
+fewer stops, fewer frameshifts, higher identity, higher coverage, longer
+aligned query, higher raw alignment score, then alignment ID for deterministic
+ordering. Stage-01 alignment filtering is unchanged and applies before this
+selection.
+
+The cap is **per candidate**, not per region/neighborhood: HD1 and HD2 candidates
+do not compete for a shared quota. The settings follow the **inferred** sublocus
+from Stage 02, including Aa→Ab and Ab→Aa reassignment. Stage 02 still uses all
+of its selected neighborhood's distinct Aa/Ab reference IDs for the original
+majority vote; duplicates do not add votes, outgroups do not vote, and ties or
+no in-group support retain the original label. Top-N hint selection never
+reclassifies candidates or feeds back into that vote. Multiple neighborhoods
+on problematic scaffolds retain their independent assignments.
+
+For a Stage-02 fragmented-alignment rescue, the best parent from every recorded
+component is retained when the hard `top_n` ceiling allows it, even when an
+adaptive bin would otherwise choose fewer parents. Remaining slots are filled
+by global rank. The components share a candidate ID only. Every parent keeps a
+distinct AUGUSTUS `grp`, so the rescue neither turns them into one alignment
+nor emits an intron between them.
+
+The selection score is diagnostic only: it does not introduce hint priorities,
+extrinsic score classes, or new AUGUSTUS bonuses. Frameshift/phase and strict
+start-codon checks still apply to every chosen alignment.
+
+## Hint rules
+
+- Every retained CDS block becomes a strand-preserving `CDSpart` feature.
+  Native Miniprot phase is retained only for an alignment without a frameshift;
+  otherwise phase is `.` because the alignment can locate the gene without
+  reliably defining its reading frame.
+- With `hints.introns: true`, each gap between adjacent genomic CDS blocks from
+  the same coherent parent becomes one exact `intron` only when its length is
+  at least `hints.minimum_intron_length_bp`. The default of 40 bp omits gaps of
+  39 bp or shorter before AUGUSTUS receives them. Touching, overlapping, or
+  shorter blocks do not invent an intron. The coordinate conversion is the
+  same on both strands because GFF3 always records ascending genomic bounds.
+- With `hints.start_codon.enabled: true`, `start` is emitted only when the query
+  begins at amino acid 1, its first residue is methionine, the genomic codon in
+  the oriented frame is `ATG`, the selected alignment is high-confidence, the
+  first CDS phase is compatible, and no frameshift or immediate disruption is
+  present. Failure omits the feature and records a reason in
+  `start_hint_diagnostics.tsv`.
+
+Internal coordinates are zero-based half-open. GFF3 output is one-based
+inclusive. Clipped records are bounded by the available sequence; no invented
+flanking sequence or adaptive boundary projection is used.
+
+## Configuration
+
+```yaml
+pipeline:
+  output_root: /path/to/hd_gene_prediction
+upstream:
+  candidates_manifest: /path/to/02_candidates.json
+hints:
+  selection:
+    mat_Aa:
+      mode: adaptive_bins
+      top_n: 7
+      identity_weight: 0.5
+      coverage_weight: 0.5
+      adaptive_bins:
+        - {name: high, minimum_identity: 0.90, minimum_query_coverage: 0.95, maximum_parents: 1}
+        - {name: medium, minimum_identity: 0.70, minimum_query_coverage: 0.85, maximum_parents: 2}
+        - {name: moderate, minimum_identity: 0.50, minimum_query_coverage: 0.70, maximum_parents: 3}
+        - {name: fallback, minimum_identity: 0.0, minimum_query_coverage: 0.0, maximum_parents: 5}
+    mat_Ab:
+      mode: fixed_top_n
+      top_n: 7
+      identity_weight: 0.5
+      coverage_weight: 0.5
+      adaptive_bins:
+        - {name: high, minimum_identity: 0.90, minimum_query_coverage: 0.95, maximum_parents: 1}
+        - {name: medium, minimum_identity: 0.70, minimum_query_coverage: 0.85, maximum_parents: 2}
+        - {name: moderate, minimum_identity: 0.50, minimum_query_coverage: 0.70, maximum_parents: 3}
+        - {name: fallback, minimum_identity: 0.0, minimum_query_coverage: 0.0, maximum_parents: 5}
+  introns: true
+  minimum_intron_length_bp: 40
+  start_codon:
+    enabled: false
+execution:
+  total_cpus: null
+  maximum_parallel_work_units: null
+  fail_fast: false
+  overwrite: false
+  resume: true
+logging:
+  level: INFO
+```
+
+Configuration loading is strict. Removed hint classes and priority settings
+are errors rather than ignored compatibility aliases.
 
 ## Outputs
 
-Each contig may contain:
+Each nonempty record can contain:
 
-- `hints.gff3` and optional `hints.tsv`;
-- `candidate_metadata.tsv` (authoritative candidates);
-- `alignment_hint_ranking.tsv`;
-- expansion diagnostics, aggregated as
-  `summaries/adaptive_expansion_audit.tsv`.
+- `hints.gff3` and `hints.tsv`;
+- `candidate_metadata.tsv`;
+- `alignment_hint_ranking.tsv` (including selection score, rank, mode, matched
+  bin, applied parent limit, hard top-N ceiling, selected flag and exclusion
+  reason; the original evidence score is retained);
+- `start_hint_diagnostics.tsv`.
 
-The expansion audit identifies the representative parent/query, identity,
-coverage, composite score and exact genomic CDS span. For both termini it
-separately reports the uncapped/capped projection, representative anchor,
-predicted and core boundaries, beyond-core request, allocated extension, final
-boundary, maximum-distance cap, contig-edge clipping, and competition reason.
+The tables are also aggregated under `summaries/`. Resume signatures include
+the relevant hint configuration, selected evidence, query/genomic sequence,
+and input hashes, so changing either locus's mode, bins, top-N ceiling, weights,
+the minimum intron length, or intron/start behavior invalidates reuse. Stage 04 reads the
+selected rankings for its plots;
+its fixed visual cap of five alignments per candidate does not limit the number
+of parents actually submitted as hints.
 
-`alignment_hint_ranking.tsv` proves the selection for every parent. It records
-the configured `alignments.use`, parent rank, selected state, identity,
-coverage, frameshifts, internal stops, aligned length, available/selected
-parent counts, and the numbers of emitted CDSpart and intron hints. Thus a
-top-N choice is directly auditable against the `grp` values in `hints.gff3`.
+Stage 03 also writes candidate-level evidence QC under `summaries/`:
 
-The two audit tables are also aggregated under `summaries/`. GFF source `P`,
-feature names, the 0–1 score scale, three bases per amino acid, proportional
-gap competition, exact-duplicate removal, and overlap clipping are internal
-contracts rather than fake YAML options.
+- `candidate_evidence_qc.tsv` reports mean and median identity/coverage across
+  all passing candidate parents and the selected top-N subset, parent counts,
+  frameshift/stop-free fractions, exact intron support, and whole splice-chain
+  concordance for every selected candidate;
+- `locus_evidence_summary.tsv` aggregates those metrics for `mat_Aa`, `mat_Ab`,
+  and all candidates;
+- `qc/03_hints/` contains identity/coverage distributions, an explicit view of
+  best-hit adaptive-bin selection and selected parent counts, parent-evidence
+  counts, and splice-chain/junction concordance plots. Every count-based panel
+  reports its plotted sample size as `n=`. Junction-level multi-parent
+  concordance is calculated only where at least two intron-bearing parents were
+  selected; intentional one-parent adaptive-bin cases are reported separately
+  as `single parent`, not mis-scored as 0% concordance. Plot colors use a
+  colorblind-safe blue (`mat_Aa`) and vermillion (`mat_Ab`) palette.
 
 Run locally with:
 
@@ -109,6 +172,8 @@ python scripts/hd_gene_prediction/03_hints/build_hints.py \
   --config configs/hd_gene_prediction/stage_yamls/hints.yaml
 ```
 
-Configuration loading is strict. Obsolete names such as
-`alignment_selection`, `intron_hints`, `intergenic`, or candidate-level
-`output.include_*` are rejected rather than silently ignored.
+Submit the fixed wrapper with:
+
+```bash
+sbatch scripts/hd_gene_prediction/03_hints/run_hints.sh
+```

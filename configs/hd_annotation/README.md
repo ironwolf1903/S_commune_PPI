@@ -77,12 +77,29 @@ hmmer:
 
 hd_candidates:
   overlap_fraction: 0.5
+  fragment_max_sequence_gap: 100
+  fragment_max_sequence_overlap: 20
 ```
 
 Any group may route to multiple profiles. Undefined profile IDs, duplicate IDs,
 unknown fields, and invalid threshold modes fail during configuration loading.
 The fully annotated schema is
 `configs/hd_annotation/hd_annotation_hpc.yaml`.
+
+The official Pfam profiles are expected to report a `BM ... SEED.ann` build
+command. Pfam builds its canonical profile HMM from the curated seed alignment;
+the full alignment is the larger set of database matches found with that HMM,
+not a replacement profile. `summary/resolved_hmm_configuration.tsv` records the
+model accession, model length, training-sequence count, and build command for
+each configured file so this provenance is visible in every run.
+
+Sequence plots distinguish the union of overlapping candidate alignments
+(dark rectangle) from the representative profile's probabilistic HMMER
+envelope (pale rectangle). In `pre_homeodomain` mode, the dashed construct boundary is the
+last retained amino acid and therefore falls one residue before the earlier of
+the candidate-alignment start and selected-profile envelope start. Supporting
+profiles can extend the confident candidate-alignment union, but their broader
+uncertain envelopes do not move the clipping boundary upstream.
 
 ### HMM thresholding
 
@@ -203,14 +220,20 @@ Every domain record that passes its own profile's post-filter is retained in
 `summary/hmmer_raw_hits.tsv`. Substantially overlapping `ali_from..ali_to`
 intervals are clustered using `hd_candidates.overlap_fraction` relative to the
 shorter interval, so several HMM profiles recognizing the same domain count as
-one biological candidate.
+one biological candidate. Hits from the same HMM are also consolidated when
+their HMM coordinates are strictly collinear and their sequence intervals are
+within `fragment_max_sequence_gap` or `fragment_max_sequence_overlap`. This
+captures one domain split by a large insertion without merging tandem domains,
+whose HMM coordinates restart.
 
 Within a candidate, the representative is selected by lowest independent
 domain E-value, then highest domain bit score, higher HMM model coverage, and
-deterministic coordinate/ID tie-breaking. Its `ali_from..ali_to` interval
-defines the selected HD boundaries. HMMER envelope coordinates remain QC data
-only. Candidate support intersection/union intervals and supporting HMM IDs are
-also QC data; they never expand or clip the representative interval.
+deterministic coordinate/ID tie-breaking. The union of all supporting fragment
+alignment intervals defines the selected HD boundaries and the endpoint used by
+`homeodomain_end` clipping.
+`selected_hmm_fragment_count` reports how many fragments support the selected
+profile, while `selected_hmm_coverage` is their non-overlapping combined model
+coverage. HMMER envelope coordinates remain QC data.
 
 ### Removed configuration aliases and invariants
 
@@ -242,14 +265,36 @@ groups. The old `domains` list is also removed; use named `hmms` plus
 
 DeepLoc and cNLS Mapper are never collapsed into a consensus.
 
-## AF3 clipping semantics
+## Selectable clipping semantics
 
-For a protein with a selected HD, the first downstream MobiDB-lite consensus
-disorder region clips the construct immediately before that region. If disorder
-overlaps and extends past the HD, the construct is conservatively retained
-through the HD end and flagged. With no downstream disorder the full protein is
-retained. Proteins without a selected HD are excluded from the primary AF3
-FASTA and written unchanged to `proteins_without_hd.fasta`.
+`clipping.mode` selects one of three explicit construct policies:
+
+- `alphafold_disorder` preserves the original AlphaFold-oriented behavior. The
+  first downstream MobiDB-lite consensus disorder region clips the construct
+  immediately before that region. If disorder overlaps and extends past the
+  HD, the construct is conservatively retained through the HD end. With no
+  downstream disorder, the full protein is retained.
+- `homeodomain_end` retains residues 1 through the inclusive selected-HD end.
+  `clipping.post_hd_residues` optionally adds a non-negative C-terminal margin;
+  `0` already includes the complete selected homeodomain.
+- `pre_homeodomain` retains residues 1 through the position immediately before
+  the earlier of the candidate-alignment start and representative-profile
+  envelope start. It falls back to the candidate-alignment start when an
+  envelope is unavailable. This construct isolates the variable N-terminal
+  interaction region and excludes the complete homeodomain.
+
+Both policies write `selected_constructs.fasta`. They also write the descriptive
+mode-specific alias `af3_structured_regions.fasta`,
+`nterm_through_homeodomain.fasta`, or `nterm_before_homeodomain.fasta`.
+Proteins without a selected HD are excluded
+from construct FASTAs and written unchanged to `proteins_without_hd.fasta`.
+
+`execution.existing_output: archive` moves the existing result children into
+`<output_dir>/archive/<output_name>_<UTC timestamp>/` before a new run. The
+archive directory itself is retained in place and is never recursively archived.
+Use `reuse` to resume from completed intermediates, or `error` to require an
+empty output directory. `cnls_mapper.tls_ca_bundle` accepts `system`, `certifi`,
+or an explicit CA bundle path; TLS verification is never disabled.
 
 ## Output layout
 
@@ -268,6 +313,9 @@ results/hd_annotation/
 │   └── qc_warnings.tsv
 ├── fasta/
 │   ├── af3_structured_regions.fasta
+│   ├── nterm_through_homeodomain.fasta # present in homeodomain_end mode
+│   ├── nterm_before_homeodomain.fasta  # present in pre_homeodomain mode
+│   ├── selected_constructs.fasta       # stable downstream path
 │   ├── proteins_without_hd.fasta
 │   └── clipping_qc.fasta
 ├── plots/                         # absent when plotting is disabled
@@ -278,6 +326,12 @@ results/hd_annotation/
     ├── mobidb_lite/
     ├── deeploc/
     └── cnls_mapper/
+```
+
+Previous runs are retained under:
+
+```text
+results/hd_annotation/archive/hd_annotation_<UTC timestamp>/
 ```
 
 ## Dependencies

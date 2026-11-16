@@ -1,132 +1,66 @@
-# Example stage-04 configuration. Relative paths resolve from this file.
+# Stage 04 runs AUGUSTUS once per record, then validates every candidate model.
 pipeline:
   output_root: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction
 upstream:
   hints_manifest: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction/manifests/03_hints.json
-  verify_hashes: true
+  softmask_manifest: ../../../data/hd_gene_prediction/00_softmask/manifest.json
+
+plots:
+  # Per-neighborhood AUGUSTUS/Miniprot diagnostics live beside cohort QC.
+  output_root: ../../../data/hd_gene_prediction/qc/04_prediction/augustus_diagnostics
 
 augustus:
-  executable: augustus  # Resolve augustus from AUGUSTUS_ENV or PATH.
-  environment_variable: AUGUSTUS_ENV
+  executable: ${CONDA_ROOT}/envs/${AUGUSTUS_ENV}/bin/augustus
   species: Schco3
-  extrinsic_config: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/configs/hd_gene_prediction/augustus_ext/extrinsic.miniprot.scoreclasses.cfg
-  # Generate evidence-derived alternatives, then rank them per candidate.
-  alternatives_from_evidence: true
-  predict_utr: false
-  # For a record with no emitted hints: skip, run_ab_initio, or error.
-  records_without_hints: skip
-  zero_predictions_fatal: false
-  # May contain additional AUGUSTUS options, but not options owned above or by
-  # the stage command builder (species, hints, extrinsic config, alternatives).
-  extra_args: ["--maxtracks=-1", "--sample=100"]
+  strand: both
+  extrinsic_config: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/configs/hd_gene_prediction/augustus_ext/extrinsic.M.RM.E.W.P.cfg
+  alternatives_from_evidence: false
+  softmasking: true
 
 hmmer:
-  executable: hmmsearch  # Resolve hmmsearch from HMMER_ENV or PATH.
-  environment_variable: HMMER_ENV
-  hd1_model: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/full_protein/hd1.hmm
-  hd2_model: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/full_protein/hd2.hmm
-  # These profiles are independent homeodomain-quality evidence for ranking;
-  # they do not determine Bart HD1/HD2 structural type. Each profile keeps its
-  # strongest accepted domain score. The component is their max or mean.
-  # cut_ga uses the HMM's embedded GA cutoff and pairs with a null E-value;
-  # evalue mode requires a positive maximum_domain_evalue.
-  interpro_homeodomain:
-    aggregation: max
-    profiles:
-      pfam_homeodomain_raw:
-        hmm: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/Homeodomain_PF00046.hmm
-        threshold_mode: cut_ga
-        maximum_domain_evalue: null
-      pfam_kn_homeodomain:
-        hmm: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/KN_Homeodomain_PF05920.hmm
-        threshold_mode: cut_ga
-        maximum_domain_evalue: null
-      cath_homeodomain_like:
-        hmm: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/Homeodomain_like_G3DSA_1.10.10.60.hmm
-        threshold_mode: evalue
-        maximum_domain_evalue: 1.0e-5
-      superfamily_homeodomain_like:
-        hmm: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Homeodomain/superfam_SSF46689.hmm
-        threshold_mode: evalue
-        maximum_domain_evalue: 1.0e-5
-  # Aa HD1 uses Z and Aa HD2 uses Y after Bart classification. Ab does not
-  # use these models for ranking; it uses sequence length before the strongest
-  # accepted InterPro homeodomain.
-  aa_nterminal:
-    HD1:
-      hmm: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Z_protein_n_term/PF12731.hmm
-      threshold_mode: cut_ga
-      maximum_domain_evalue: null
-    HD2:
-      hmm: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Y_protein_n_term/PF04611.hmm
-      threshold_mode: cut_ga
-      maximum_domain_evalue: null
-  cpu_per_model: 1
-  # Run at most two batched HMM searches concurrently per contig.
-  run_models_in_parallel: true
-  # Raw domtblout/stdout/stderr are temporary by default. Set true only for
-  # debugging; retained files are grouped under each contig's hmmer_raw/.
-  keep_raw_outputs: false
-  extra_args: []
+  executable: ${CONDA_ROOT}/envs/${HMMER_ENV}/bin/hmmsearch
+  # Compare the two accepted full-HMM hits by E-value; smaller wins.
+  # Each full HMM below uses its own full-sequence E-value acceptance gate.
+  ranking_metric: evalue
+  # All profiles are discovered; class-specific exclusions are fixed in code.
+  # GA domain thresholds are used when supplied, otherwise i-E <= 1e-5.
+  homeodomain_directory: ../../../hmmer/hmms/component/Homeodomain
+  models:
+    # These two full-protein HMMs alone assign HD1, HD2, or HD_unk.
+    full_hd1:
+      path: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/full_protein/hd1.hmm
+      minimum_score: null
+      maximum_evalue: 1.0e-5
+    full_hd2:
+      path: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/full_protein/hd2.hmm
+      minimum_score: null
+      maximum_evalue: 1.0e-5
 
-classification:
-  hd1:
-    minimum_domain_score: 20.0
-    maximum_domain_evalue: 1.0e-25
-    minimum_hmm_coverage: 0.1
-  hd2:
-    minimum_domain_score: 20.0
-    maximum_domain_evalue: 1.0e-25
-    minimum_hmm_coverage: 0.1
-  # HD1 minus HD2 best-domain bit score. Absolute differences below this
-  # margin are classified as ambiguous.
-  ambiguity_margin: 2.0
-  # A QC-only minimum number of residues before the selected structural HD
-  # domain. Zero leaves the biological threshold untuned.
-  minimum_pre_hd_aa: 10
-  # off ignores the QC, flag annotates it, require makes it a hard candidate
-  # eligibility condition.
-  pre_hd_filter_mode: "off"
-  ambiguous_filter_mode: flag
-  unclassified_filter_mode: require
-
-candidate_selection:
-  # Hard filters applied before evidence-aware ranking within each candidate.
-  minimum_overlap_bp: 1
-  minimum_core_fraction_covered: 0.5
-  minimum_expanded_fraction_covered: 0.5
-  maximum_internal_stop_codons: 0
-  # H is already 0..1. InterPro, N-terminal evidence, and protein length are
-  # normalized only among eligible alternatives for the same candidate.
-  scoring_weights:
-    mat_Aa:
-      hint_support: 0.25
-      interpro_homeodomain: 0.30
-      n_terminal: 0.35
-      protein_length: 0.5
-    mat_Ab:
-      hint_support: 0.35
-      interpro_homeodomain: 0.30
-      n_terminal: 0.20
-      protein_length: 0.15
+    # Class-specific models are QC evidence and never reassign HD type.
+    aa_hd1_nterm:
+      path: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Z_protein_n_term/PF12731.hmm
+      minimum_score: 20
+    aa_hd2_nterm:
+      path: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/hmmer/hmms/component/Y_protein_n_term/PF04611.hmm
+      minimum_score: 20
 
 final_collection:
-  # These existing biological collection rules run after candidate selection.
-  accepted_hd_types: [HD1, HD2]
   minimum_protein_length_aa: 100
   maximum_internal_stop_codons: 0
-  require_complete_start: false
-  require_complete_stop: false
+
+# Slurm-array batching, following the HADDOCK/ColabDock convention.
+array:
+  # Maximum genomic FASTA records assigned to one array task.
+  work_units_per_task: 80
+  # Slurm % throttle: at most this many array tasks run simultaneously.
+  max_concurrent_tasks: 6
+  # Concurrent single-threaded AUGUSTUS processes in each 20-CPU array task.
+  workers_per_task: 30
 
 execution:
   total_cpus: null
-  maximum_parallel_work_units: null
   fail_fast: false
   overwrite: true
   resume: false
-  fail_stage_on_work_unit_failure: true
 logging:
   level: INFO
-provenance:
-  hash_outputs: true
-  verify_existing_outputs_on_resume: true

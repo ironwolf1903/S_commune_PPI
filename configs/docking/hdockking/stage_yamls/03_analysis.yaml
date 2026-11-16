@@ -1,0 +1,47 @@
+stage: 03_analysis
+settings:
+  formats: [png]
+  dpi: 180
+  contacts_per_pair: 25
+  max_pairs_per_overview: 30
+  random_seed: 917
+  pca_features:
+    - delta_g_median
+    - pkd_median
+    - haddock_score_best
+    - bsa_top_median
+    - air_energy_top_median
+    - air_violation_count_top_median
+    - contact_count_top_median
+    - largest_cluster_fraction
+  labels:
+    rule_order:
+      - cross_sublocus_negative
+      - same_hd_type_negative
+      - same_allele_negative
+      - singleton_allele_opposite_hd_positive
+      - nonself_opposite_hd_positive
+    rules:
+      cross_sublocus_negative: {enabled: true}
+      same_hd_type_negative: {enabled: true}
+      same_allele_negative: {enabled: true}
+      singleton_allele_opposite_hd_positive: {enabled: true}
+      nonself_opposite_hd_positive: {enabled: false}
+  plots:
+    heatmap_delta_g: true
+    heatmap_pkd: true
+    heatmap_haddock_score: true
+    distribution_delta_g: true
+    distribution_pkd: true
+    distribution_haddock_score: true
+    label_counts: true
+    haddock_score_distributions: true
+    haddock_vs_delta_g: true
+    bsa_vs_delta_g: true
+    air_violations_vs_delta_g: true
+    cluster_size: true
+    cluster_convergence: true
+    contact_frequencies: false
+    self_vs_nonself: true
+    pca: true
+slurm: {cpus: 4, memory: 12G, time: '02:00:00'}

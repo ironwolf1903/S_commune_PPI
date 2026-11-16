@@ -1,43 +1,43 @@
 # Repository-level stage output root, resolved relative to this YAML file.
 pipeline:
-  output_root: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/test/hd_gene_prediction
+  output_root: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction
 
 upstream:
   # Authoritative stage-01 completion contract; files alone are insufficient.
-  miniprot_manifest: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/test/hd_gene_prediction/manifests/01_miniprot.json
-  # Verify every hash recorded for required stage-01 outputs.
-  verify_hashes: true
-  # Normally reject stage 01 if any work unit genuinely failed.
-  allow_upstream_failures: false
+  miniprot_manifest: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_gene_prediction/manifests/01_miniprot.json
 
 candidate_grouping:
-  # Protein alignments on opposite strands normally represent separate genes.
-  require_same_strand: true
+  # Opposite-strand alignments are always kept in separate gene candidates.
   # Requirements when genomic intervals overlap.
   minimum_overlap_bp: 50
   minimum_overlap_fraction: 0.1
-  # Non-overlapping alignments no farther apart than this may be grouped.
-  maximum_gap_bp: 250
-  # Hard bounds: a merge violating any bound is split, never discarded.
+  # Ordinary proximity remains conservative because distinct HD genes may be
+  # nearby and can share the same strand.
+  maximum_gap_bp: 100
+  # Hard genomic bounds: a merge violating either bound is split, never
+  # discarded. Query-library size is not a genomic boundary, so null prevents
+  # added reference homologs (including ExtAa/ExtAb) from splitting one gene.
   maximum_candidate_span_bp: 15000
-  maximum_distinct_queries: 8
+  maximum_distinct_queries: null
   maximum_single_alignment_expansion_bp: 5000
-  split_overbroad_components: true
-  # Evidence score is generated upstream on a 0–1 scale.
-  best_alignment:
-    tie_breakers:
-      - query_coverage
-      - identity
-      - aligned_query_aa
-      - alignment_id
+
+  # Rescue only the observed split AaHD1/Z pattern. Distance alone is never
+  # enough: both pre-grouped pieces must contain only AaHD1 queries, cover
+  # different query portions in the strand-correct order, and remain compact.
+  # Ab candidates are deliberately excluded because close same-strand A-beta
+  # genes are common in this run.
+  fragmented_alignment_rescue:
+    enabled: false
+    maximum_gap_bp: 400
+    maximum_candidate_span_bp: 5000
+    minimum_query_midpoint_separation: 0.2
+    allowed_query_signatures: [AaHD1]
 
 candidate_neighborhoods:
   # Candidate proximity used to organize a local MAT region, not a window.
   maximum_candidate_distance_bp: 10000
-  maximum_neighborhood_span_bp: 50000
+  maximum_neighborhood_span_bp: 60000
   maximum_candidates_per_neighborhood: 6
-  # allow_mixed or same_strand.
-  strand_policy: allow_mixed
 
 full_scaffold_selection:
   enabled: true
@@ -65,8 +65,3 @@ execution:
 
 logging:
   level: INFO
-
-provenance:
-  hash_inputs: true
-  hash_outputs: true
-  verify_existing_outputs_on_resume: true

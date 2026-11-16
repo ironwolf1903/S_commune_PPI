@@ -1,0 +1,20 @@
+# New outgroup caches only; existing S. commune embeddings are never regenerated.
+embedding:
+  model:
+    name: Rostlab/prot_t5_xl_uniref50
+    cache: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/cache
+  batching:
+    batch_size: 2
+    max_batch_residues: 2000
+  outputs:
+    per_residue: true
+  inputs:
+    coprinopsis_tree_outgroups:
+      reference: true
+      fasta: ../../data/tree/reference/coprinopsis_outgroups.faa
+      output_dir: ../../data/tree/reference/embeddings
+execution:
+  resume: true
+  overwrite: false
+logging:
+  level: INFO

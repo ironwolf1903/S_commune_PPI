@@ -15,8 +15,11 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 AF3_DIR = ROOT / "scripts" / "af3"
-if str(AF3_DIR) not in sys.path:
-    sys.path.insert(0, str(AF3_DIR))
+DATA_PIPELINE_DIR = AF3_DIR / "01_data_pipeline"
+INFERENCE_DIR = AF3_DIR / "02_inference"
+for directory in (AF3_DIR, DATA_PIPELINE_DIR, INFERENCE_DIR):
+    if str(directory) not in sys.path:
+        sys.path.insert(0, str(directory))
 
 import af3_workflow_common as common  # noqa: E402
 import build_monomer_inputs as build  # noqa: E402
@@ -421,6 +424,7 @@ def test_pipeline_batches_28_targets_with_one_srun_per_batch(
     assert [len(call) for call in calls] == expected_sizes
     assert summary["batch_count"] == len(expected_sizes)
     assert summary["newly_successful"] == 28
+    assert not Path(config["paths"]["temporary_batch_dir"]).exists()
     audits = read_tsv(Path(config["paths"]["batch_manifest_path"]))
     assert len(audits) == len(expected_sizes)
     assert all(row["status"] == "success" for row in audits)
@@ -511,6 +515,7 @@ def test_inference_batches_processed_jsons_and_skips_valid_structure(tmp_path: P
     assert "done" not in calls[0]
     assert summary["batch_count"] == 1
     assert targets[0].model_cif.stat().st_mtime_ns == before
+    assert not Path(config["paths"]["temporary_batch_dir"]).exists()
 
 
 def test_inference_batch_size_ten_creates_three_srun_calls(tmp_path: Path) -> None:
@@ -574,38 +579,47 @@ def test_stable_ordering_and_batch_ids_follow_upstream_manifest(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(
-    ("script_name", "config_name"),
+    ("script_path", "config_name"),
     [
-        ("run_build_monomer_inputs.sh", "af3_build_inputs.yaml"),
-        ("run_data_pipeline.sh", "af3_data_pipeline.yaml"),
-        ("run_inference.sh", "af3_inference.yaml"),
+        ("01_data_pipeline/run_build_monomer_inputs.sh", "01_build_inputs.yaml"),
+        ("01_data_pipeline/run_data_pipeline.sh", "01_data_pipeline.yaml"),
+        ("02_inference/run_inference.sh", "02_inference.yaml"),
     ],
 )
 def test_sbatch_scripts_are_no_argument_and_use_fixed_configs(
-    script_name: str, config_name: str
+    script_path: str, config_name: str
 ) -> None:
-    script = (AF3_DIR / script_name).read_text(encoding="utf-8")
+    script = (AF3_DIR / script_path).read_text(encoding="utf-8")
     assert "if [[ $# -ne 0 ]]" in script
-    assert f'CONFIG_PATH="${{REPO_ROOT}}/configs/{config_name}"' in script
+    assert (
+        f'CONFIG_PATH="${{REPO_ROOT}}/configs/af3/stage_yamls/{config_name}"'
+        in script
+    )
     assert "--mem=0" not in script
 
 
 def test_shell_resources_and_stage_configs_are_independent() -> None:
-    build_script = (AF3_DIR / "run_build_monomer_inputs.sh").read_text()
-    data_script = (AF3_DIR / "run_data_pipeline.sh").read_text()
-    inference_script = (AF3_DIR / "run_inference.sh").read_text()
+    build_script = (DATA_PIPELINE_DIR / "run_build_monomer_inputs.sh").read_text()
+    data_script = (DATA_PIPELINE_DIR / "run_data_pipeline.sh").read_text()
+    inference_script = (INFERENCE_DIR / "run_inference.sh").read_text()
     assert 'conda activate "${ScPPIenv}"' in build_script
-    assert "#SBATCH --cpus-per-task=32" in data_script
+    assert "#SBATCH --cpus-per-task=50" in data_script
     assert "#SBATCH --gres=gpu:1" in inference_script
-    data_config = yaml.safe_load((ROOT / "configs" / "af3_data_pipeline.yaml").read_text())
-    inference_config_payload = yaml.safe_load((ROOT / "configs" / "af3_inference.yaml").read_text())
+    config_dir = ROOT / "configs" / "af3" / "stage_yamls"
+    data_config = yaml.safe_load((config_dir / "01_data_pipeline.yaml").read_text())
+    inference_config_payload = yaml.safe_load(
+        (config_dir / "02_inference.yaml").read_text()
+    )
     assert set(data_config["inputs"]) == {"build_manifest"}
     assert set(inference_config_payload["inputs"]) == {"data_pipeline_manifest"}
     assert "database" not in json.dumps(inference_config_payload).lower()
 
 
 def test_source_contains_input_dir_and_no_target_json_flag() -> None:
-    for name in ("run_data_pipeline.py", "run_inference.py"):
-        source = (AF3_DIR / name).read_text(encoding="utf-8")
+    for path in (
+        DATA_PIPELINE_DIR / "run_data_pipeline.py",
+        INFERENCE_DIR / "run_inference.py",
+    ):
+        source = path.read_text(encoding="utf-8")
         assert '"--input_dir=/workspace/batch_input"' in source
         assert "--json_path" not in source

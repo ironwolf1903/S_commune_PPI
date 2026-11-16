@@ -28,6 +28,8 @@ POST_FILTER_MODES = (
     "sequence_evalue",
     "sequence_bitscore",
 )
+CLIPPING_MODES = ("alphafold_disorder", "homeodomain_end", "pre_homeodomain")
+EXISTING_OUTPUT_POLICIES = ("archive", "reuse", "error")
 
 # Removed keys are rejected rather than accepted and ignored.  Keeping the
 # migration text beside validation prevents obsolete aliases from reappearing.
@@ -112,6 +114,19 @@ class HmmerConfig:
 @dataclass(frozen=True)
 class HdCandidatesConfig:
     overlap_fraction: float = 0.5
+    fragment_max_sequence_gap: int = 100
+    fragment_max_sequence_overlap: int = 20
+
+
+@dataclass(frozen=True)
+class ClippingConfig:
+    mode: str = "alphafold_disorder"
+    post_hd_residues: int = 0
+
+
+@dataclass(frozen=True)
+class ExecutionConfig:
+    existing_output: str = "error"
 
 
 @dataclass(frozen=True)
@@ -144,10 +159,12 @@ class CNLSMapperConfig:
     cut_off: str = "5.0"
     linker: str = "Entire region"
     request_delay_seconds: float = 8.0
+    max_workers: int = 1
     timeout_seconds: float = 60.0
     reuse_existing: bool = True
     max_retries: int = 3
     precomputed_html_dir: Path | None = None
+    tls_ca_bundle: str = "system"
 
 
 @dataclass(frozen=True)
@@ -167,6 +184,7 @@ class PlotConfig:
         default_factory=lambda: {
             "protein_line": "#444444",
             "disorder_region": "#E15759",
+            "homeodomain_envelope": "#9ECAE1",
             "homeodomain": "#4C78A8",
             "monopartite_nls": "#D55E00",
             "bipartite_nls": "#CC79A7",
@@ -176,6 +194,7 @@ class PlotConfig:
     show: dict[str, bool] = field(
         default_factory=lambda: {
             "boundaries": True,
+            "homeodomain_envelope": True,
             "disorder_regions": True,
             "classical_nls_regions": True,
             "clip_position": True,
@@ -200,6 +219,8 @@ class PipelineConfig:
     hmm_routing: dict[str, tuple[str, ...]]
     hmmer: HmmerConfig
     hd_candidates: HdCandidatesConfig
+    clipping: ClippingConfig
+    execution: ExecutionConfig
     deeploc: DeepLocConfig
     mobidb_lite: MobiDBLiteConfig
     cnls_mapper: CNLSMapperConfig
@@ -227,7 +248,7 @@ def load_config(path: str | Path) -> PipelineConfig:
         )
     _reject_unknown_keys(
         raw,
-        {"paths", "inputs", "hmms", "hmm_routing", "hmmer", "hd_candidates", "deeploc", "mobidb_lite", "cnls_mapper", "output", "plots", "qc"},
+        {"paths", "inputs", "hmms", "hmm_routing", "hmmer", "hd_candidates", "clipping", "execution", "deeploc", "mobidb_lite", "cnls_mapper", "output", "plots", "qc"},
         "configuration root",
     )
 
@@ -253,6 +274,8 @@ def load_config(path: str | Path) -> PipelineConfig:
         hmm_routing=routing,
         hmmer=_parse_hmmer(raw.get("hmmer") or {}),
         hd_candidates=_parse_hd_candidates(raw.get("hd_candidates") or {}),
+        clipping=_parse_clipping(raw.get("clipping") or {}),
+        execution=_parse_execution(raw.get("execution") or {}),
         deeploc=_parse_deeploc(raw.get("deeploc") or {}, base_dir),
         mobidb_lite=_parse_mobidb_lite(raw.get("mobidb_lite") or {}, base_dir),
         cnls_mapper=_parse_cnls_mapper(raw.get("cnls_mapper") or {}, base_dir),
@@ -387,14 +410,68 @@ def _parse_hmmer(raw: Any) -> HmmerConfig:
 
 def _parse_hd_candidates(raw: Any) -> HdCandidatesConfig:
     _ensure_mapping(raw, "hd_candidates")
-    _reject_unknown_keys(raw, {"overlap_fraction"}, "hd_candidates")
+    _reject_unknown_keys(
+        raw,
+        {
+            "overlap_fraction",
+            "fragment_max_sequence_gap",
+            "fragment_max_sequence_overlap",
+        },
+        "hd_candidates",
+    )
     try:
         fraction = float(raw.get("overlap_fraction", 0.5))
     except (TypeError, ValueError) as exc:
         raise ConfigError("`hd_candidates.overlap_fraction` must be a number.") from exc
     if not math.isfinite(fraction) or not 0 < fraction <= 1:
         raise ConfigError("`hd_candidates.overlap_fraction` must be greater than 0 and at most 1.")
-    return HdCandidatesConfig(fraction)
+    fragment_gap = _coerce_nonnegative_int(
+        raw.get("fragment_max_sequence_gap", 100),
+        "hd_candidates.fragment_max_sequence_gap",
+    )
+    fragment_overlap = _coerce_nonnegative_int(
+        raw.get("fragment_max_sequence_overlap", 20),
+        "hd_candidates.fragment_max_sequence_overlap",
+    )
+    return HdCandidatesConfig(fraction, fragment_gap, fragment_overlap)
+
+
+def _parse_clipping(raw: Any) -> ClippingConfig:
+    _ensure_mapping(raw, "clipping")
+    _reject_unknown_keys(raw, {"mode", "post_hd_residues"}, "clipping")
+    mode = str(raw.get("mode", "alphafold_disorder")).strip().lower()
+    if mode not in CLIPPING_MODES:
+        raise ConfigError(
+            f"`clipping.mode` has unknown value `{mode}`; allowed values: "
+            f"{', '.join(CLIPPING_MODES)}."
+        )
+    raw_margin = raw.get("post_hd_residues", 0)
+    if isinstance(raw_margin, bool):
+        raise ConfigError("`clipping.post_hd_residues` must be a non-negative integer.")
+    try:
+        margin = int(raw_margin)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError("`clipping.post_hd_residues` must be a non-negative integer.") from exc
+    if margin < 0 or margin != raw_margin:
+        raise ConfigError("`clipping.post_hd_residues` must be a non-negative integer.")
+    if mode == "pre_homeodomain" and margin != 0:
+        raise ConfigError(
+            "`clipping.post_hd_residues` must be 0 when `clipping.mode` is "
+            "`pre_homeodomain`."
+        )
+    return ClippingConfig(mode=mode, post_hd_residues=margin)
+
+
+def _parse_execution(raw: Any) -> ExecutionConfig:
+    _ensure_mapping(raw, "execution")
+    _reject_unknown_keys(raw, {"existing_output"}, "execution")
+    policy = str(raw.get("existing_output", "error")).strip().lower()
+    if policy not in EXISTING_OUTPUT_POLICIES:
+        raise ConfigError(
+            f"`execution.existing_output` has unknown value `{policy}`; allowed values: "
+            f"{', '.join(EXISTING_OUTPUT_POLICIES)}."
+        )
+    return ExecutionConfig(existing_output=policy)
 
 
 def _parse_deeploc(raw: Any, base_dir: Path) -> DeepLocConfig:
@@ -456,8 +533,15 @@ def _parse_mobidb_lite(raw: Any, base_dir: Path) -> MobiDBLiteConfig:
 
 def _parse_cnls_mapper(raw: Any, base_dir: Path) -> CNLSMapperConfig:
     _ensure_mapping(raw, "cnls_mapper")
-    _reject_unknown_keys(raw, {"enabled", "base_url", "endpoint", "cut_off", "linker", "request_delay_seconds", "timeout_seconds", "reuse_existing", "max_retries", "precomputed_html_dir"}, "cnls_mapper")
+    _reject_unknown_keys(raw, {"enabled", "base_url", "endpoint", "cut_off", "linker", "request_delay_seconds", "max_workers", "timeout_seconds", "reuse_existing", "max_retries", "precomputed_html_dir", "tls_ca_bundle"}, "cnls_mapper")
     precomputed = raw.get("precomputed_html_dir")
+    raw_ca_bundle = str(raw.get("tls_ca_bundle", "system")).strip()
+    if not raw_ca_bundle:
+        raise ConfigError("`cnls_mapper.tls_ca_bundle` must be `system`, `certifi`, or a CA bundle path.")
+    if raw_ca_bundle.lower() in {"system", "certifi"}:
+        tls_ca_bundle = raw_ca_bundle.lower()
+    else:
+        tls_ca_bundle = str(_resolve_path(raw_ca_bundle, base_dir))
     return CNLSMapperConfig(
         enabled=bool(raw.get("enabled", False)),
         base_url=str(raw.get("base_url", "https://nls-mapper.iab.keio.ac.jp/cgi-bin")).rstrip("/"),
@@ -465,10 +549,12 @@ def _parse_cnls_mapper(raw: Any, base_dir: Path) -> CNLSMapperConfig:
         cut_off=str(raw.get("cut_off", "5.0")),
         linker=str(raw.get("linker", "Entire region")),
         request_delay_seconds=max(0.0, float(raw.get("request_delay_seconds", 8))),
+        max_workers=_coerce_positive_int(raw.get("max_workers", 1), "cnls_mapper.max_workers"),
         timeout_seconds=max(1.0, float(raw.get("timeout_seconds", 60))),
         reuse_existing=bool(raw.get("reuse_existing", True)),
         max_retries=max(1, int(raw.get("max_retries", 3))),
         precomputed_html_dir=_resolve_path(precomputed, base_dir) if precomputed else None,
+        tls_ca_bundle=tls_ca_bundle,
     )
 
 
@@ -490,7 +576,7 @@ def _parse_plots(raw: Any) -> PlotConfig:
     show_raw = raw.get("show") or {}
     _ensure_mapping(colors_raw, "plots.colors")
     _ensure_mapping(show_raw, "plots.show")
-    valid_colors = {"protein_line", "disorder_region", "homeodomain", "monopartite_nls", "bipartite_nls", "clip_position"}
+    valid_colors = {"protein_line", "disorder_region", "homeodomain_envelope", "homeodomain", "monopartite_nls", "bipartite_nls", "clip_position"}
     obsolete_colors = {
         "structured_region",
         "low_complexity_region",
@@ -506,7 +592,7 @@ def _parse_plots(raw: Any) -> PlotConfig:
             + ". Those features are not drawn by the current grouped sequence plots."
         )
     _reject_unknown_keys(colors_raw, valid_colors, "plots.colors")
-    valid_show = {"boundaries", "disorder_regions", "classical_nls_regions", "clip_position"}
+    valid_show = {"boundaries", "homeodomain_envelope", "disorder_regions", "classical_nls_regions", "clip_position"}
     obsolete_show = {"evalue", "nls_regions", "deeploc_attention_regions", "low_complexity_regions"}
     removed_show = sorted(set(show_raw) & obsolete_show)
     if removed_show:
@@ -575,6 +661,18 @@ def _coerce_positive_int(value: Any, context: str) -> int:
         raise ConfigError(f"`{context}` must be a positive integer or null.") from exc
     if parsed <= 0:
         raise ConfigError(f"`{context}` must be a positive integer or null.")
+    return parsed
+
+
+def _coerce_nonnegative_int(value: Any, context: str) -> int:
+    if isinstance(value, bool):
+        raise ConfigError(f"`{context}` must be a non-negative integer.")
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"`{context}` must be a non-negative integer.") from exc
+    if parsed < 0 or parsed != value:
+        raise ConfigError(f"`{context}` must be a non-negative integer.")
     return parsed
 
 

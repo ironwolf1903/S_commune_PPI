@@ -1,0 +1,60 @@
+# All paths are relative to this YAML. First run: labelled A-alpha references.
+# To add predictions, add their FASTA with source: predicted; Aax/Abx are excluded.
+inputs:
+  fastas:
+    - path: ../../data/sequences/reference/Schizophyllum_commune/matAa/mat_Aa_reference.faa
+      source: reference
+    # To include beta later, add its FASTAs and select Ab below.
+  subloci: [Aa]
+  require_assigned_predictions: false
+output:
+  directory: ../../data/esmfold2/reference_Aa
+model:
+  directory: ../../data/esmfold2/model/weights
+  revision: 69869f737beffec5294845ede23db5fc0b4f509e
+  source_commit: 43b4548b86762edfa747b07d5f440aad3c33acee
+  # One independent fold per reference protein for this run.
+  seeds: [1]
+  num_loops: 20
+  num_sampling_steps: 200
+  lm_dropout: 0.3
+  lm_mask_pct: 0.0
+  kernel_backend: fused
+execution:
+  targets_per_task: 4
+  max_sequence_length: 2000
+  # The current output root is also searched automatically. Only verified
+  # samples with identical sequence/model/seed/folding parameters are reused.
+  reuse_from: []  # Fresh optimized run; do not import older fallback predictions.
+sae:
+  # Fixed annotated codebook: ESMC-6B layer 60, hidden states, k=64, 16384 features.
+  # Capture once per unique sequence during folding; annotate on CPU after QC.
+  enabled: true
+  directory: ../../data/esmfold2/model/sae
+  model_revision: 29119e12de8cfe11a1da9810329538aa0559044b
+  annotations_revision: c96112e96449231055d73ae6cd0f1dc61912f44b
+  residue_batch_size: 64
+  top_features: 12
+  dpi: 220
+slurm:
+  # One array eligible for any listed full-GPU partition; no duplicate runs.
+  partition: lrz-dgx-a100-80x8,lrz-hgx-a100-80x4,lrz-hgx-h100-94x4
+  qos: null
+  cpus_per_task: 8
+  memory: 64G
+  time: "12:00:00"
+  max_concurrent: 4
+  qc_partition: lrz-cpu
+  qc_qos: cpu
+qc:
+  low_plddt: 70
+  very_low_plddt: 50
+  dpi: 220
+  alleles_per_page: 12
+  # Optional TSV: protein_id, region, start, end (1-based inclusive).
+  # Enables N-terminal/homeodomain-specific QC without guessing boundaries.
+  regions_tsv: null
+  af3:
+    enabled: true
+    submission_manifest: ../../data/af3/manifests/build_inputs_manifest.tsv
+    output_directory: ../../data/af3/output/inference

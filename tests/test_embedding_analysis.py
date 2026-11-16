@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import h5py
@@ -15,7 +16,7 @@ import pytest
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts.embeddings.analysis import analysis_common as common  # noqa: E402
+from scripts.embeddings.analysis.shared import common as common  # noqa: E402
 from scripts.embeddings.analysis.clustering import clustering as cluster  # noqa: E402
 from scripts.embeddings.analysis.plotting import plotting as plot  # noqa: E402
 
@@ -94,6 +95,28 @@ def test_load_several_datasets_and_retain_roles(tmp_path):
     assert data.metadata.role.tolist() == ["target", "target", "outgroup"]
 
 
+def test_load_final_prediction_labels_from_fasta_header_attributes(tmp_path):
+    dataset = write_dataset(
+        tmp_path / "final_hd1",
+        np.zeros((1, 3)),
+        ["raw_augustus_protein_id"],
+        biological_class="HD1",
+    )
+    table = pd.read_csv(dataset.metadata_tsv, sep="\t", dtype=str)
+    table["original_header"] = [
+        "raw_augustus_protein_id sample=SAMN123 locus=mat_Ab hd_type=HD1 strand=-"
+    ]
+    table.to_csv(dataset.metadata_tsv, sep="\t", index=False)
+
+    data = common.load_analysis_data((dataset,))
+
+    row = data.metadata.iloc[0]
+    assert (row["locus"], row["hd_type"], row["sample"], row["strand"]) == (
+        "Ab", "HD1", "SAMN123", "-",
+    )
+    assert row.biological_class == "Ab HD1"
+
+
 def test_reject_inconsistent_embedding_dimensions(tmp_path):
     one = write_dataset(tmp_path / "one", np.zeros((2, 3)), ["a", "b"])
     two = write_dataset(tmp_path / "two", np.zeros((2, 4)), ["c", "d"])
@@ -119,6 +142,7 @@ def test_reject_hdf5_id_row_misalignment(tmp_path):
         ("Abx_HD2_pred_augustus_g1_p1_ScX_F_GCA_1", "Ab HD2"),
         ("Aa4_HD1_ref_ncbi_Z4_ScH4", "Aa HD1"),
         ("Ab6_HD2.2_ref_ncbi_V6_ScH4", "Ab HD2"),
+        ("Ab6_HD2-2_pred_augustus_V6_ScH4", "Ab HD2"),
     ],
 )
 def test_target_biological_labels(protein_id, expected):
@@ -139,6 +163,41 @@ def test_stage05_parser_preserves_id_and_fields():
     assert parsed.protein_id == protein_id
     assert (parsed.locus, parsed.hd_type, parsed.strain, parsed.strand) == ("Ab", "HD1", "ScJCM22674", "R")
     assert parsed.sample == "GCA_001599475"
+
+
+@pytest.mark.parametrize(
+    ("protein_id", "strain", "sample", "instance", "strand"),
+    [
+        (
+            "Aax_HD2_pred_augustus_g107_p107_ScX-69_S85ai1_R_GCA_019142975",
+            "ScX-69_S85ai1", "GCA_019142975", "ai1", "R",
+        ),
+        (
+            "Abx_HD1_pred_augustus_g7_p7_ScBN1601_28_A1ti2_F",
+            "ScBN1601_28_A1ti2", "ScBN1601_28_A1", "ti2", "F",
+        ),
+    ],
+)
+def test_stage05_parser_preserves_underscored_strain_and_instance(
+    protein_id, strain, sample, instance, strand,
+):
+    parsed = common.parse_stage05_identifier(protein_id)
+    assert parsed.strain == strain
+    assert parsed.sample == sample
+    assert parsed.instance == instance
+    assert parsed.strand == strand
+
+
+@pytest.mark.parametrize(
+    ("protein_id", "expected"),
+    [
+        ("Aa6_HD2_ref_uniprot_Y6_ScTattoneD_A0ACF2FGZ6", "Y6"),
+        ("Ab1_HD1.1_ref_ncbi_Q1_Sc20R", "Q1"),
+        ("Aa4_HD1_ref_ncbi_Z4_ScH4", "Z4"),
+    ],
+)
+def test_reference_short_labels(protein_id, expected):
+    assert common.reference_short_label(protein_id) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -611,31 +670,43 @@ def test_plot_run_outputs_and_baseline_seed_provenance(tmp_path):
     [
         (
             "scripts/embeddings/analysis/clustering/run_clustering.sh",
-            "scripts.embeddings.analysis.clustering.clustering",
-            "clustering.yaml",
+            "scripts.embeddings.analysis.orchestration.pipeline",
+            "analysis.yaml",
         ),
         (
             "scripts/embeddings/analysis/plotting/run_plotting.sh",
-            "scripts.embeddings.analysis.plotting.plotting",
-            "plotting.yaml",
+            "scripts.embeddings.analysis.orchestration.pipeline",
+            "analysis.yaml",
         ),
     ],
 )
 def test_analysis_slurm_wrappers_are_cpu_only_and_use_yaml(relative_path, module, config_name):
     text = (ROOT / relative_path).read_text(encoding="utf-8")
     assert "set -euo pipefail" in text
-    assert "#SBATCH --cpus-per-task=8" in text
-    assert "#SBATCH --mem=16G" in text
-    assert "#SBATCH --time=02:00:00" in text
+    cpu_line = next(line for line in text.splitlines() if line.startswith("#SBATCH --cpus-per-task="))
+    memory_line = next(line for line in text.splitlines() if line.startswith("#SBATCH --mem="))
+    # Four CPUs is intentional for this small (sub-1,000 protein) analysis:
+    # it shortens queue time without restricting the clustering or plotters to one
+    # thread, and still keeps the wrapper CPU-only.
+    assert int(cpu_line.rsplit("=", 1)[1]) >= 4
+    assert int(memory_line.rsplit("=", 1)[1].removesuffix("G")) >= 16
+    assert any(line.startswith("#SBATCH --time=") for line in text.splitlines())
     assert "#SBATCH --mail-type=NONE" in text
     assert "--gres" not in text and "--gpus" not in text
-    assert 'conda activate "${EMBEDDINGS_ANALYSIS_ENV}"' in text
-    assert f"python -m {module}" in text
-    assert f"configs/embeddings/{config_name}" in text
-    assert "SLURM_CPUS_PER_TASK" in text
+    # Compatibility launchers delegate to the canonical wrapper; its settings
+    # and CLI must be tested there rather than requiring duplicate boilerplate.
+    assert 'exec bash "${ANALYSIS_DIR}/orchestration/run_analysis.sh"' in text
+    canonical = (ROOT / "scripts/embeddings/analysis/orchestration/run_analysis.sh").read_text()
+    assert 'conda activate "${EMBEDDINGS_ANALYSIS_ENV:?}"' in canonical
+    assert f"python -m {module}" in canonical
+    assert f"configs/embeddings/{config_name}" in canonical
+    assert "SLURM_CPUS_PER_TASK" in canonical
 
 
 def test_analysis_common_has_no_slurm_wrapper():
     analysis_dir = ROOT / "scripts/embeddings/analysis"
     wrapper_names = {path.name for path in analysis_dir.rglob("*.sh")}
-    assert wrapper_names == {"run_clustering.sh", "run_plotting.sh"}
+    assert wrapper_names == {"run_clustering.sh", "run_plotting.sh", "run_analysis.sh"}
+    assert not list(analysis_dir.glob("*.sh"))
+    assert not list(analysis_dir.glob("*.py"))
+    assert {p.name for p in analysis_dir.iterdir() if p.is_file()} == {"README.md"}

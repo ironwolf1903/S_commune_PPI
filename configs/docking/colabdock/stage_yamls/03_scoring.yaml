@@ -1,0 +1,19 @@
+stage: 03_scoring
+settings:
+  top_models: 5
+  workers: 4
+  prodigy_command: prodigy
+  temperature_c: 25.0
+  prodigy_distance_cutoff_angstrom: 5.5
+  prodigy_accessibility_cutoff: 0.05
+  contact_cutoff_angstrom: 5.5
+  cleanup:
+    enabled: false
+    retain_models_per_pair: 1
+slurm:
+  environment: hdockking
+  partition: lrz-cpu
+  qos: cpu
+  cpus: 4
+  memory: 8G
+  time: '02:00:00'

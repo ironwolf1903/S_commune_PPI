@@ -1,0 +1,44 @@
+# Stage 02: biological similarity filtering and HMM validation.
+pipeline_config: pipeline.yaml
+
+upstream:
+  manifest: ../../data/reference_expansion/01_blast/manifest.json
+
+filter:
+  mat_Aa:
+    minimum_identity_percent: 75.0
+    minimum_query_coverage_percent: 90.0
+    minimum_subject_coverage_percent: 85.0
+    score_metric: evalue
+    score_threshold: 1.0e-50
+  mat_Ab:
+    minimum_identity_percent: 60
+    minimum_query_coverage_percent: 70
+    minimum_subject_coverage_percent: 70
+    score_metric: evalue
+    score_threshold: 1.0e-50
+
+hmmer:
+  executable: ${CONDA_ROOT}/envs/${HD_REFERENCE_EXPANSION_ENV}/bin/hmmsearch
+  ranking_metric: evalue
+  # Each configured model must set exactly one acceptance threshold:
+  # minimum_score (bit score) or maximum_evalue (E-value).
+  full_hd1:
+    path: ../../hmmer/hmms/full_protein/hd1.hmm
+    minimum_score: null
+    maximum_evalue: 1.0e-25
+  full_hd2:
+    path: ../../hmmer/hmms/full_protein/hd2.hmm
+    minimum_score: null
+    maximum_evalue: 1.0e-25
+  auxiliary:
+    enabled: true
+    aa_hd1_nterm:
+      path: ../../hmmer/hmms/component/Z_protein_n_term/PF12731.hmm
+      minimum_score: null
+      maximum_evalue: 1.0e-10
+    aa_hd2_nterm:
+      path: ../../hmmer/hmms/component/Y_protein_n_term/PF04611.hmm
+      minimum_score: null
+      maximum_evalue: 1.0e-30
+    homeodomain_directory: ../../hmmer/hmms/component/Homeodomain

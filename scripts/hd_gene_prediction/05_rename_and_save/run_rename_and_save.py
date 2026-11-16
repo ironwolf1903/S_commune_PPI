@@ -27,11 +27,9 @@ import os
 import re
 import sys
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
-
-import yaml
+from typing import Any, Iterable, Sequence
 
 SCRIPT_PATH = Path(__file__).resolve()
 SRC_ROOT = SCRIPT_PATH.parents[2]
@@ -39,8 +37,29 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from hd_gene_prediction.common.fasta import iter_raw_fasta  # noqa: E402
+from hd_gene_prediction.common.config import (  # noqa: E402
+    ConfigurationError,
+    load_merged_config,
+    resolve_path,
+    write_resolved_config,
+)
+from hd_gene_prediction.common.logging import configure_stage_logging  # noqa: E402
+from hd_gene_prediction.common.paths import (  # noqa: E402
+    LAYOUT_VERSION,
+    SCHEMA_VERSION,
+    PipelinePaths,
+)
+from hd_gene_prediction.common.provenance import (  # noqa: E402
+    atomic_write_json,
+    git_commit,
+    relative_path,
+    sha256_file,
+    utc_timestamp,
+)
 
 LOGGER = logging.getLogger("hd_gene_prediction.05_rename_and_save")
+STAGE_NAME = "05_rename_and_save"
+STAGE_VERSION = "2.0"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "input": {"fasta": None, "candidates_manifest": None},
@@ -84,7 +103,7 @@ ACCESSION_PATTERN = re.compile(
 )
 
 
-class RenameStageError(ValueError):
+class RenameStageError(ConfigurationError):
     """Indicate malformed configuration, input, or identifier collisions."""
 
 
@@ -186,6 +205,8 @@ class RenamedProtein:
 class RunSummary:
     """Counters logged after a successful atomic export."""
 
+    samples_processed: int = 0
+    genomic_instances_processed: int = 0
     fasta_records_read: int = 0
     aa_records_written: int = 0
     ab_records_written: int = 0
@@ -201,44 +222,6 @@ class RunSummary:
     used_accessions: set[str] = field(default_factory=set, repr=False)
 
 
-def strict_merge(template: Any, user: Any, path: str = "") -> Any:
-    """Merge a YAML mapping while rejecting every unsupported key.
-
-    Args:
-        template: Expected configuration shape.
-        user: User-supplied value.
-        path: Dotted location used in validation errors.
-
-    Returns:
-        Strictly merged configuration value.
-
-    Raises:
-        RenameStageError: If a mapping has the wrong type or unknown keys.
-    """
-    if isinstance(template, dict):
-        if not isinstance(user, dict):
-            raise RenameStageError(f"{path or 'config'} must be a mapping")
-        unknown = sorted(set(user) - set(template))
-        if unknown:
-            raise RenameStageError(
-                f"{path or 'config'}: unknown keys: {', '.join(unknown)}"
-            )
-        return {
-            key: strict_merge(value, user[key], f"{path}.{key}".strip("."))
-            if key in user else value
-            for key, value in template.items()
-        }
-    return user
-
-
-def resolve_path(value: str, config_path: Path) -> Path:
-    """Resolve environment, home, and YAML-relative path syntax."""
-    expanded = Path(os.path.expandvars(os.path.expanduser(value)))
-    if not expanded.is_absolute():
-        expanded = config_path.parent / expanded
-    return expanded.resolve()
-
-
 def load_config(path: Path) -> dict[str, Any]:
     """Load and strictly validate the small Stage-05 YAML configuration.
 
@@ -252,14 +235,11 @@ def load_config(path: Path) -> dict[str, Any]:
         FileNotFoundError: If the YAML or configured inputs do not exist.
         RenameStageError: If the YAML schema or values are invalid.
     """
-    config_path = path.expanduser().resolve()
-    if not config_path.is_file():
-        raise FileNotFoundError(f"Configuration file not found: {config_path}")
     try:
-        user = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
-    except yaml.YAMLError as exc:
-        raise RenameStageError(f"Invalid YAML in {config_path}: {exc}") from exc
-    config = strict_merge(DEFAULT_CONFIG, user)
+        config = load_merged_config(path, DEFAULT_CONFIG)
+    except ConfigurationError as exc:
+        raise RenameStageError(str(exc)) from exc
+    config_path = path.expanduser().resolve()
     for section, key in (
         ("input", "fasta"), ("input", "candidates_manifest"),
         ("lookup", "table"),
@@ -887,6 +867,10 @@ def prepare_records(
     try:
         proteins = load_stage04_proteins(fasta_path)
         groups = build_genomic_instances(proteins, candidate_provenance or {})
+        summary.samples_processed = len({
+            protein.metadata["sample"].strip() for protein in proteins
+        })
+        summary.genomic_instances_processed = len(groups)
         assign_instance_labels(groups)
         group_by_protein = {
             protein.protein_id: group
@@ -1143,6 +1127,8 @@ def install_outputs(
 def log_summary(summary: RunSummary) -> None:
     """Log all requested successful-run counts without per-unused-row noise."""
     for label, value in (
+        ("Samples processed", summary.samples_processed),
+        ("Genomic instances processed", summary.genomic_instances_processed),
         ("FASTA records read", summary.fasta_records_read),
         ("Aa records written", summary.aa_records_written),
         ("Ab records written", summary.ab_records_written),
@@ -1160,6 +1146,97 @@ def log_summary(summary: RunSummary) -> None:
         ("warnings", summary.warnings),
     ):
         LOGGER.info("%s: %d", label, value)
+
+
+def _summary_payload(summary: RunSummary) -> dict[str, int]:
+    """Return JSON-safe Stage-05 counters without the internal accession set."""
+
+    payload = asdict(summary)
+    payload.pop("used_accessions", None)
+    return {key: int(value) for key, value in payload.items()}
+
+
+def write_stage_manifest(
+    config: dict[str, Any],
+    config_path: Path,
+    pipeline_paths: PipelinePaths,
+    summary: RunSummary,
+    outputs: Sequence[Path],
+    started_at: str,
+) -> Path:
+    """Record the global rename/export stage without altering contig manifests."""
+
+    input_fasta = Path(config["input"]["fasta"])
+    candidates_manifest = Path(config["input"]["candidates_manifest"])
+    lookup = Path(config["lookup"]["table"])
+    output_entries = [{
+        "path": relative_path(path, pipeline_paths.root),
+        "sha256": sha256_file(path),
+        "size_bytes": path.stat().st_size,
+    } for path in outputs]
+    manifest = {
+        "schema_version": SCHEMA_VERSION,
+        "layout_version": LAYOUT_VERSION,
+        "pipeline_name": "hd_gene_prediction",
+        "stage": STAGE_NAME,
+        "stage_version": STAGE_VERSION,
+        "status": "completed",
+        "started_at": started_at,
+        "completed_at": utc_timestamp(),
+        "command": sys.argv,
+        "working_directory": str(Path.cwd()),
+        "upstream": {
+            "stage": "04_prediction",
+            "manifest_path": relative_path(
+                pipeline_paths.stage_manifest("04_prediction"),
+                pipeline_paths.root,
+            ),
+            "manifest_sha256": (
+                sha256_file(pipeline_paths.stage_manifest("04_prediction"))
+                if pipeline_paths.stage_manifest("04_prediction").is_file()
+                else None
+            ),
+        },
+        "config": {
+            "source_path": str(config_path.resolve()),
+            "source_sha256": sha256_file(config_path),
+            "resolved_path": relative_path(
+                pipeline_paths.resolved_config, pipeline_paths.root
+            ),
+            "resolved_sha256": sha256_file(pipeline_paths.resolved_config),
+        },
+        "software": {
+            "python": sys.version.split()[0],
+            "git_commit": git_commit(SCRIPT_PATH.parents[3]),
+        },
+        "inputs": {
+            "stage04_fasta": {
+                "path": relative_path(input_fasta, pipeline_paths.root),
+                "sha256": sha256_file(input_fasta),
+            },
+            "stage02_candidates_manifest": {
+                "path": relative_path(candidates_manifest, pipeline_paths.root),
+                "sha256": sha256_file(candidates_manifest),
+            },
+            "strain_lookup": {
+                "path": relative_path(lookup, pipeline_paths.root),
+                "sha256": sha256_file(lookup),
+            },
+        },
+        "outputs": {
+            "root": config["output"]["repository"],
+            "required_files": output_entries,
+        },
+        "summary": _summary_payload(summary),
+        "work_unit_count": summary.fasta_records_read,
+        "completed_count": summary.aa_records_written + summary.ab_records_written,
+        "empty_count": 0,
+        "failed_count": 0,
+        "work_units": [],
+    }
+    destination = pipeline_paths.stage_manifest(STAGE_NAME)
+    atomic_write_json(destination, manifest)
+    return destination
 
 
 def run(config: dict[str, Any]) -> RunSummary:
@@ -1199,20 +1276,36 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Run Stage 05 and return a shell-compatible status code."""
     arguments = build_parser().parse_args(argv)
+    started_at = utc_timestamp()
     try:
         config = load_config(arguments.config)
         if arguments.overwrite is not None:
             config["execution"]["overwrite"] = arguments.overwrite
-        logging.basicConfig(
-            level=getattr(logging, config["logging"]["level"].upper()),
-            format="%(asctime)s %(levelname)s %(message)s",
-            force=True,
+        candidates_manifest = Path(config["input"]["candidates_manifest"])
+        pipeline_paths = PipelinePaths(candidates_manifest.parent.parent)
+        configure_stage_logging(
+            pipeline_paths.root, STAGE_NAME, config["logging"]["level"]
         )
-        run(config)
+        write_resolved_config(
+            config, pipeline_paths.resolved_config, STAGE_NAME
+        )
+        summary = run(config)
+        repository = Path(config["output"]["repository"])
+        outputs = (
+            repository / "matAa/mat_Aa.renamed.faa",
+            repository / "matAb/mat_Ab.renamed.faa",
+            repository / "rename_report.tsv",
+            repository / "instance_assignments.tsv",
+        )
+        manifest_path = write_stage_manifest(
+            config, arguments.config, pipeline_paths, summary, outputs,
+            started_at,
+        )
+        LOGGER.info("Stage manifest: %s", manifest_path)
         return 0
-    except (OSError, RenameStageError) as exc:
+    except Exception as exc:
         logging.basicConfig(level=logging.ERROR, force=True)
-        LOGGER.error("%s", exc)
+        LOGGER.exception("Stage 05 failed: %s", exc)
         return 1
 
 

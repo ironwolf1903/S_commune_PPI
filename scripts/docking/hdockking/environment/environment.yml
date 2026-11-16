@@ -1,0 +1,8 @@
+name: hdockking
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+# setup_environment.sh installs the pinned HADDOCK3 and analysis requirements
+# with this environment's pip, then records both Conda and Python package locks.

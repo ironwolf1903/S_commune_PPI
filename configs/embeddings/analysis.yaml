@@ -1,0 +1,92 @@
+# CPU-only pooled embedding analysis. Alignment/tree workflows have separate configs.
+# FASTAs, embedding directories and reference status live only in embeddings.yaml.
+embedding_config: embeddings.yaml
+output_dir: ../../data/embeddings/analysis/full_context_pre_homeodomain
+
+# Selected automatically from embeddings.yaml; common plots/inputs stay above/below.
+# ProtT5 retains the established Euclidean thresholds in runs.pooled_native.
+model_overrides:
+  esmc:
+    output_dir: ../../data/embeddings/analysis/{cache_name}/full_context_pre_homeodomain
+    runs:
+      pooled_native:
+        clustering:
+          metric: cosine
+        overrides:
+          AaHD1: {cluster_selection_epsilon: 0.0}
+          AaHD2: {cluster_selection_epsilon: 0.0}
+          AbHD1: {cluster_selection_epsilon: 0.0}
+          AbHD2: {cluster_selection_epsilon: 0.0}
+        visualizations:
+          umap: {metric: cosine}
+
+defaults:
+  embedding_view: pre_homeodomain   # full_length | pre_homeodomain (full-context states)
+  partition: per_hd_type           # per_hd_type | uniform
+  hd_types: [AaHD1, AaHD2, AbHD1, AbHD2]
+  clustering:
+    method: hdbscan
+    min_cluster_size: 5
+    min_samples: 3
+    cluster_selection_method: eom
+    cluster_selection_epsilon: 0.0
+plots:
+  dimensions: 2                    # >=2; >=3 also writes consecutive-axis panels
+  point_outlines: true
+  distinct_noise_marker: true     # black X markers, including biological-label views
+  show_centroids: true            # cluster plots ONLY; stars = display-space means
+  heatmap_triangle: lower         # lower | full; preserve within-cluster diagonal
+  font_family: DejaVu Sans
+  reference_labels: true
+  reference_font_size: 9
+  dpi: 220
+  elevation: 25                    # 3D camera
+  azimuth: -60
+
+execution:
+  total_cpus: null
+  existing_output: archive
+
+runs:
+  pooled_native:
+    enabled: true
+    space:
+      method: native               # native | pca | umap
+    clustering:
+      metric: euclidean
+      cluster_selection_epsilon: 0.0
+    # Pre-HD pooled embeddings have different per-class distance scales.
+    # Full-context pre-HD sweep: stable AaHD1=8 at 0.275–0.500,
+    # AaHD2=9 at 0.250–0.400 (sampled step 0.025), no noise/reference mixing.
+    # Original Aβ HDBSCAN settings: no diameter cap or post-fit splitting.
+    # Retain unsupported proteins as noise rather than forcing assignments.
+    overrides:
+      AaHD1:
+        cluster_selection_epsilon: 0.375
+      AaHD2:
+        cluster_selection_epsilon: 0.325
+      AbHD1:
+        min_samples: 2
+        cluster_selection_epsilon: 0.35
+      AbHD2:
+        min_samples: 2
+        cluster_selection_epsilon: 0.35
+    visualizations:
+      pca:
+        method: pca
+        dimensions: 3             # 3D overview + per-HD PC1/PC2 and PC2/PC3 panels
+      umap:
+        method: umap
+        n_neighbors: 5
+        min_dist: 0.1
+        metric: euclidean
+        random_state: 42
+      tsne:
+        method: tsne
+        pre_pca_dimensions: 50
+        perplexity: 30
+        random_state: 42
+    baseline:
+      repeats: 100
+      seed: 42
+      noise_policy: exclude

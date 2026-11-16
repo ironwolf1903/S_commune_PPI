@@ -1,0 +1,10 @@
+name: scommune-colabdock
+channels:
+  - nvidia
+  - conda-forge
+dependencies:
+  - python=3.9
+  - pip
+  - cudatoolkit=11.3
+  - cudnn=8.2
+  - cuda-nvcc=11.3.58

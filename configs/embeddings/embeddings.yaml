@@ -1,35 +1,48 @@
 embedding:
-  backend: prott5
   model:
-    name: Rostlab/prot_t5_xl_uniref50
-    cache: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/cache
+    # Change only this selector to switch models; analysis follows it.
+    backend: esmc               # prott5 | esmc
+    options:
+      prott5:
+        cache_name: prott5
+        name: Rostlab/prot_t5_xl_uniref50
+        cache: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/cache
+      esmc:
+        cache_name: esmc_layer80
+        name: biohub/ESMC-6B
+        # Reads only frozen ESM-C weights; no structure prediction is run.
+        # Omit checkpoint to load the standalone model by name instead.
+        checkpoint: ../../data/esmfold2/model/weights
+        layer: 80                   # final transformer layer
+        precision: bfloat16
+        attention: flash_attention_2
   batching:
     batch_size: 4
     max_batch_residues: 4000
   outputs:
-    per_protein: true
-    per_residue: false
+    per_residue: true
+  # Embed the full input once; derive pre-HD vectors from these contextual states.
+  slicing:
+    hd_annotation_dir: ../../data/hd_annotation
   inputs:
-#  coprinopsis_matAa:
-#    fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/ref_hd_proteins/Coprinopsis_cinerea/mat_Aa_references.faa
-#    output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/embeddings/Coprinopsis_cinerea/reference/mat_Aa
-#  coprinopsis_matAb:
-#      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/ref_hd_proteins/Coprinopsis_cinerea/mat_Ab_references.faa
-#      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/embeddings/Coprinopsis_cinerea/reference/mat_Ab
     schizophyllum_matAa_pred:
-      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/predicted/Schizophyllum_commune/matAa/mat_Aa.renamed.faa
-      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/embeddings/Schizophyllum_commune/predicted/mat_Aa
+      reference: false
+      fasta: ../../data/sequences/predicted/Schizophyllum_commune/matAa/mat_Aa.curated.faa
+      output_dir: ../../data/embeddings/{cache_name}/Schizophyllum_commune/predicted/full_context_matAa
+    schizophyllum_matAa_ref:
+      reference: true
+      fasta: ../../data/sequences/reference/Schizophyllum_commune/matAa/mat_Aa_reference.faa
+      output_dir: ../../data/embeddings/{cache_name}/Schizophyllum_commune/reference/full_context_matAa
     schizophyllum_matAb_pred:
-      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/predicted/Schizophyllum_commune/matAb/mat_Ab.renamed.faa
-      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/embeddings/Schizophyllum_commune/predicted/mat_Ab
-#    schizophyllum_matAa_ref:
-#      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/ref_hd_proteins/Schizophyllum_commune/mat_Aa_reference.faa
-#      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/embeddings/Schizophyllum_commune/reference/mat_Aa
-#    schizophyllum_matAb_ref:
-#      fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/reference/ref_hd_proteins/Schizophyllum_commune/mat_Ab_reference.faa
-#      output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/raw/embeddings/Schizophyllum_commune/reference/mat_Ab
+      reference: false
+      fasta: ../../data/sequences/predicted/Schizophyllum_commune/matAb/mat_Ab.curated.faa
+      output_dir: ../../data/embeddings/{cache_name}/Schizophyllum_commune/predicted/full_context_matAb
+    schizophyllum_matAb_ref:
+      reference: true
+      fasta: ../../data/sequences/reference/Schizophyllum_commune/matAb/mat_Ab_reference.faa
+      output_dir: ../../data/embeddings/{cache_name}/Schizophyllum_commune/reference/full_context_matAb
 execution:
-  resume: false
-  overwrite: true
+  resume: true
+  overwrite: false
 logging:
   level: INFO

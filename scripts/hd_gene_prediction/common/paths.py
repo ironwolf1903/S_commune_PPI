@@ -17,6 +17,7 @@ PIPELINE_DIRECTORY = "hd_gene_prediction"
 LAYOUT_VERSION = "sample_centric_v1"
 SCHEMA_VERSION = "2.0"
 STAGE_NAMES = ("01_miniprot", "02_candidates", "03_hints", "04_prediction")
+PIPELINE_STAGE_NAMES = (*STAGE_NAMES, "05_rename_and_save")
 
 
 def pipeline_root(configured_root: Path) -> Path:
@@ -121,6 +122,16 @@ class PipelinePaths:
         return self.summaries
 
     @property
+    def qc(self) -> Path:
+        """Return the shared stage-organized QC directory."""
+        return self.root / "qc"
+
+    @property
+    def qc_root(self) -> Path:
+        """Return the shared stage-organized QC directory."""
+        return self.qc
+
+    @property
     def final(self) -> Path:
         """Return the global final-output directory."""
         return self.root / "final"
@@ -152,7 +163,7 @@ class PipelinePaths:
         Raises:
             ValueError: If ``stage`` is unknown.
         """
-        if stage not in STAGE_NAMES:
+        if stage not in PIPELINE_STAGE_NAMES:
             raise ValueError(f"Unknown HD pipeline stage: {stage}")
         return self.manifests / f"{stage}.json"
 

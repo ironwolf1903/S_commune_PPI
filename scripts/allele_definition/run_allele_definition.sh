@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #SBATCH --get-user-env
-#SBATCH --clusters=biohpc_gen
-#SBATCH --partition=biohpc_gen_normal
+#SBATCH --partition=lrz-cpu
+#SBATCH --qos=cpu
 #SBATCH --job-name=allele_definition
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=4G
 #SBATCH --time=01:00:00
 #SBATCH --mail-type=NONE
-#SBATCH --output=SLURM/allele_definition_%j.out
+#SBATCH --output=SLURM/embeddings/allele_definition_%j.out
 
 set -euo pipefail
 
@@ -29,7 +29,7 @@ source "${ENV_FILE}"
 
 : "${PROJECT_ROOT:?PROJECT_ROOT is not set by ${ENV_FILE}}"
 : "${CONDA_ROOT:?CONDA_ROOT is not set by ${ENV_FILE}}"
-: "${ScPPIenv:?ScPPIenv is not set by ${ENV_FILE}}"
+: "${EMBEDDINGS_ANALYSIS_ENV:?EMBEDDINGS_ANALYSIS_ENV is not set by ${ENV_FILE}}"
 
 CONFIG_PATH="${PROJECT_ROOT}/configs/allele_definition.yaml"
 PYTHON_SCRIPT="${PROJECT_ROOT}/scripts/allele_definition/define_alleles.py"
@@ -40,8 +40,11 @@ for required_file in "${CONFIG_PATH}" "${PYTHON_SCRIPT}"; do
     fi
 done
 
-conda activate "${ScPPIenv}"
+conda activate "${EMBEDDINGS_ANALYSIS_ENV}"
 
+export PYTHONNOUSERSITE=1
+export MPLBACKEND=Agg
+export MPLCONFIGDIR="${TMPDIR:-/tmp}/matplotlib-${SLURM_JOB_ID:-allele-definition}"
 export OMP_NUM_THREADS=1
 export MKL_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=1
@@ -51,7 +54,7 @@ cd "${PROJECT_ROOT}"
 
 echo "Stage: allele_definition"
 echo "Configuration: ${CONFIG_PATH}"
-echo "Conda environment: ${ScPPIenv}"
+echo "Conda environment: ${EMBEDDINGS_ANALYSIS_ENV}"
 echo "Python executable: $(command -v python)"
 echo "Slurm job ID: ${SLURM_JOB_ID:-not_running_under_slurm}"
 echo "Host: $(hostname)"

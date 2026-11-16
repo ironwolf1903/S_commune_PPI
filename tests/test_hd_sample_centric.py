@@ -232,8 +232,8 @@ class SampleCentricContractTests(unittest.TestCase):
         self.assertFalse((config_root / "predict_and_collect.yaml").exists())
         self.assertFalse((config_root / "consolidate_instances.yaml").exists())
 
-    def test_wrappers_are_fixed_argument_free_entry_points(self) -> None:
-        """Keep one fixed YAML and no argument forwarding in every wrapper."""
+    def test_wrappers_keep_fixed_configs_and_allow_array_phases(self) -> None:
+        """Only compute-array wrappers forward phase/task arguments."""
         source_root = SRC / "hd_gene_prediction"
         wrappers = (
             source_root / "01_miniprot/run_miniprot.sh",
@@ -243,7 +243,11 @@ class SampleCentricContractTests(unittest.TestCase):
         )
         for wrapper in wrappers:
             text = wrapper.read_text(encoding="utf-8")
-            self.assertNotIn('"$@"', text)
+            if wrapper.parent.name in {"01_miniprot", "04_prediction"}:
+                self.assertIn('"$@"', text)
+                self.assertIn("SLURM_ARRAY_TASK_ID", text)
+            else:
+                self.assertNotIn('"$@"', text)
             self.assertNotIn("getopts", text)
             self.assertIn("configs/hd_gene_prediction/", text)
 

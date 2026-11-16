@@ -1,0 +1,19 @@
+# Stage 01: retrieve Aa/Ab S. commune hits and make immediate row-based plots.
+pipeline_config: pipeline.yaml
+
+ncbi:
+  email: ${NCBI_EMAIL}
+  api_key_environment: NCBI_API_KEY
+
+blast:
+  executable: ${CONDA_ROOT}/envs/${HD_REFERENCE_EXPANSION_ENV}/bin/blastp
+  database: nr
+  taxid: 5334
+  evalue: 1.0e-10
+  max_target_sequences: 5000
+  # Rebuild cleanup tables/plots from the verified completed retrieval without
+  # repeating the remote NCBI searches. Set false for a genuinely new search.
+  reuse_existing_retrieval: true
+
+plots:
+  score_metric: evalue

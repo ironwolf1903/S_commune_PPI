@@ -103,6 +103,11 @@ proposed final ID must be unique, even if two colliding records have identical
 sequences. Collisions are fatal with full group provenance, and existing
 outputs are preserved on failed installation.
 
+The externally visible filenames and identifier grammar are unchanged. Stage
+05 now also writes `manifests/05_rename_and_save.json` with its input/output
+hashes and resolved configuration, using the same provenance architecture as
+the preceding stages.
+
 Run locally:
 
 ```bash

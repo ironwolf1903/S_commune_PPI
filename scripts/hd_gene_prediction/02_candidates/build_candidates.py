@@ -15,14 +15,12 @@ import argparse
 import csv
 import json
 import logging
-import os
 import re
+import statistics
 import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Iterable, Sequence
-
-import yaml
 
 SCRIPT_PATH = Path(__file__).resolve()
 SRC_ROOT = SCRIPT_PATH.parents[2]
@@ -33,13 +31,19 @@ from hd_gene_prediction.common.execution import (  # noqa: E402
     execute_parallel,
     resolve_cpu_allocation,
 )
-from hd_gene_prediction.common.config import write_resolved_config  # noqa: E402
+from hd_gene_prediction.common.config import (  # noqa: E402
+    ConfigurationError,
+    load_merged_config,
+    resolve_path,
+    write_resolved_config,
+)
 from hd_gene_prediction.common.intervals import (  # noqa: E402
     half_open_to_inclusive,
     inclusive_to_half_open,
     overlap_fraction,
     overlap_length,
 )
+from hd_gene_prediction.common.logging import configure_stage_logging  # noqa: E402
 from hd_gene_prediction.common.models import (  # noqa: E402
     CandidateMember,
     CandidateNeighborhood,
@@ -69,35 +73,30 @@ from hd_gene_prediction.common.paths import (  # noqa: E402
 
 LOGGER = logging.getLogger("hd_gene_prediction.02_candidates")
 STAGE_NAME = "02_candidates"
-STAGE_VERSION = "3.0"
+STAGE_VERSION = "3.4"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "pipeline": {"output_root": None},
-    "upstream": {
-        "miniprot_manifest": None,
-        "verify_hashes": True,
-        "allow_upstream_failures": False,
-    },
+    "upstream": {"miniprot_manifest": None},
     "candidate_grouping": {
-        "require_same_strand": True,
         "minimum_overlap_bp": 1,
         "minimum_overlap_fraction": 0.0,
-        "maximum_gap_bp": 250,
+        "maximum_gap_bp": 100,
         "maximum_candidate_span_bp": 15000,
-        "maximum_distinct_queries": 8,
+        "maximum_distinct_queries": None,
         "maximum_single_alignment_expansion_bp": 5000,
-        "split_overbroad_components": True,
-        "best_alignment": {
-            "tie_breakers": [
-                "query_coverage", "identity", "aligned_query_aa", "alignment_id"
-            ],
+        "fragmented_alignment_rescue": {
+            "enabled": True,
+            "maximum_gap_bp": 400,
+            "maximum_candidate_span_bp": 5000,
+            "minimum_query_midpoint_separation": 0.2,
+            "allowed_query_signatures": ["AaHD1"],
         },
     },
     "candidate_neighborhoods": {
         "maximum_candidate_distance_bp": 3000,
         "maximum_neighborhood_span_bp": 30000,
         "maximum_candidates_per_neighborhood": 8,
-        "strand_policy": "allow_mixed",
     },
     "full_scaffold_selection": {
         "enabled": True,
@@ -116,11 +115,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "resume": True,
     },
     "logging": {"level": "INFO"},
-    "provenance": {
-        "hash_inputs": True,
-        "hash_outputs": True,
-        "verify_existing_outputs_on_resume": True,
-    },
 }
 
 GENE_COLUMNS = (
@@ -129,6 +123,7 @@ GENE_COLUMNS = (
     "source_fasta", "source_record", "scaffold", "region_type", "strand",
     "start_0based", "end_0based_exclusive", "start_1based",
     "end_1based_inclusive", "span_bp", "alignment_count", "alignment_ids",
+    "fragment_component_alignment_ids",
     "distinct_query_count", "query_ids", "best_alignment_id",
     "best_evidence_score", "maximum_query_coverage", "maximum_identity",
     "maximum_aligned_query_aa", "minimum_frameshifts", "minimum_stop_codons",
@@ -151,54 +146,8 @@ SUBLOCUS_REASSIGNMENT_COLUMNS = (
 )
 
 
-class CandidateConfigurationError(ValueError):
+class CandidateConfigurationError(ConfigurationError):
     """Indicate an invalid stage-02 configuration."""
-
-
-def strict_merge(template: Any, user: Any, path: str = "") -> Any:
-    """Merge configuration recursively while rejecting unknown keys.
-
-    Args:
-        template: Default schema value.
-        user: User-provided value.
-        path: Dot-delimited error location.
-
-    Returns:
-        Strictly merged value.
-
-    Raises:
-        CandidateConfigurationError: If a mapping type or key is invalid.
-    """
-    if isinstance(template, dict):
-        if not isinstance(user, dict):
-            raise CandidateConfigurationError(f"{path or 'config'} must be a mapping")
-        unknown = sorted(set(user) - set(template))
-        if unknown:
-            raise CandidateConfigurationError(
-                f"{path or 'config'}: unknown keys: {', '.join(unknown)}"
-            )
-        return {
-            key: strict_merge(value, user[key], f"{path}.{key}".strip("."))
-            if key in user else value
-            for key, value in template.items()
-        }
-    return user
-
-
-def resolve_config_path(value: str, config_path: Path) -> Path:
-    """Expand and resolve a path relative to the candidate YAML file.
-
-    Args:
-        value: Configured path.
-        config_path: Source YAML path.
-
-    Returns:
-        Absolute path.
-    """
-    expanded = Path(os.path.expandvars(os.path.expanduser(value)))
-    if not expanded.is_absolute():
-        expanded = config_path.parent / expanded
-    return expanded.resolve()
 
 
 def load_candidate_config(path: Path) -> dict[str, Any]:
@@ -214,24 +163,97 @@ def load_candidate_config(path: Path) -> dict[str, Any]:
         FileNotFoundError: If the configuration is absent.
         CandidateConfigurationError: If YAML or values are invalid.
     """
-    path = path.expanduser().resolve()
-    if not path.is_file():
-        raise FileNotFoundError(f"Configuration file not found: {path}")
     try:
-        user = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except yaml.YAMLError as exc:
-        raise CandidateConfigurationError(f"Invalid YAML in {path}: {exc}") from exc
-    config = strict_merge(DEFAULT_CONFIG, user)
+        config = load_merged_config(path, DEFAULT_CONFIG)
+    except ConfigurationError as exc:
+        raise CandidateConfigurationError(str(exc)) from exc
+    path = path.expanduser().resolve()
     for key_path in (("pipeline", "output_root"), ("upstream", "miniprot_manifest")):
         section, key = key_path
         if not config[section][key]:
             raise CandidateConfigurationError(f"{section}.{key} is required")
-        config[section][key] = str(resolve_config_path(config[section][key], path))
+        config[section][key] = str(resolve_path(config[section][key], path))
     grouping = config["candidate_grouping"]
-    if config["candidate_neighborhoods"]["strand_policy"] not in {
-        "allow_mixed", "same_strand"
-    }:
-        raise CandidateConfigurationError("Invalid candidate_neighborhoods.strand_policy")
+    for key, minimum in (
+        ("minimum_overlap_bp", 0),
+        ("maximum_gap_bp", 0),
+        ("maximum_candidate_span_bp", 1),
+        ("maximum_single_alignment_expansion_bp", 0),
+    ):
+        value = grouping[key]
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise CandidateConfigurationError(
+                f"candidate_grouping.{key} must be an integer >= {minimum}"
+            )
+    maximum_distinct_queries = grouping["maximum_distinct_queries"]
+    if maximum_distinct_queries is not None and (
+        isinstance(maximum_distinct_queries, bool)
+        or not isinstance(maximum_distinct_queries, int)
+        or maximum_distinct_queries < 1
+    ):
+        raise CandidateConfigurationError(
+            "candidate_grouping.maximum_distinct_queries must be null or an "
+            "integer >= 1"
+        )
+    overlap_fraction_value = grouping["minimum_overlap_fraction"]
+    if (
+        isinstance(overlap_fraction_value, bool)
+        or not isinstance(overlap_fraction_value, (int, float))
+        or not 0 <= float(overlap_fraction_value) <= 1
+    ):
+        raise CandidateConfigurationError(
+            "candidate_grouping.minimum_overlap_fraction must be in [0, 1]"
+        )
+    rescue = grouping["fragmented_alignment_rescue"]
+    if not isinstance(rescue["enabled"], bool):
+        raise CandidateConfigurationError(
+            "candidate_grouping.fragmented_alignment_rescue.enabled must be "
+            "true or false"
+        )
+    for key, minimum in (
+        ("maximum_gap_bp", 0),
+        ("maximum_candidate_span_bp", 1),
+    ):
+        value = rescue[key]
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise CandidateConfigurationError(
+                "candidate_grouping.fragmented_alignment_rescue."
+                f"{key} must be an integer >= {minimum}"
+            )
+    separation = rescue["minimum_query_midpoint_separation"]
+    if (
+        isinstance(separation, bool)
+        or not isinstance(separation, (int, float))
+        or not 0 <= float(separation) <= 1
+    ):
+        raise CandidateConfigurationError(
+            "candidate_grouping.fragmented_alignment_rescue."
+            "minimum_query_midpoint_separation must be in [0, 1]"
+        )
+    allowed_signatures = rescue["allowed_query_signatures"]
+    valid_signatures = {"AaHD1", "AaHD2", "AbHD1", "AbHD2"}
+    if (
+        not isinstance(allowed_signatures, list)
+        or not allowed_signatures
+        or any(item not in valid_signatures for item in allowed_signatures)
+        or len(set(allowed_signatures)) != len(allowed_signatures)
+    ):
+        raise CandidateConfigurationError(
+            "candidate_grouping.fragmented_alignment_rescue."
+            "allowed_query_signatures must be a nonempty unique list drawn "
+            "from AaHD1, AaHD2, AbHD1, and AbHD2"
+        )
+    neighborhoods = config["candidate_neighborhoods"]
+    for key, minimum in (
+        ("maximum_candidate_distance_bp", 0),
+        ("maximum_neighborhood_span_bp", 1),
+        ("maximum_candidates_per_neighborhood", 1),
+    ):
+        value = neighborhoods[key]
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise CandidateConfigurationError(
+                f"candidate_neighborhoods.{key} must be an integer >= {minimum}"
+            )
     policies = config["full_scaffold_selection"]["policies"]
     for locus, policy in policies.items():
         if policy not in {"leftmost", "rightmost", "keep_all", "error"}:
@@ -240,16 +262,47 @@ def load_candidate_config(path: Path) -> dict[str, Any]:
         "keep_all_and_alert", "apply_policy_and_alert"
     }:
         raise CandidateConfigurationError("Invalid on_excess_neighborhoods policy")
-    allowed_ties = {"query_coverage", "identity", "aligned_query_aa", "alignment_id"}
-    unknown_ties = set(grouping["best_alignment"]["tie_breakers"]) - allowed_ties
-    if unknown_ties:
+    selection = config["full_scaffold_selection"]
+    for key in ("unknown_locus_policy", "unknown_region_type_policy"):
+        if selection[key] not in {"leftmost", "rightmost", "keep_all", "error"}:
+            raise CandidateConfigurationError(
+                f"Invalid full_scaffold_selection.{key}: {selection[key]}"
+            )
+    maximum_expected = selection["maximum_expected_neighborhoods"]
+    if (
+        isinstance(maximum_expected, bool)
+        or not isinstance(maximum_expected, int)
+        or maximum_expected < 1
+    ):
         raise CandidateConfigurationError(
-            f"Unsupported best-alignment tie breakers: {sorted(unknown_ties)}"
+            "full_scaffold_selection.maximum_expected_neighborhoods must be >= 1"
+        )
+    if not isinstance(selection["enabled"], bool):
+        raise CandidateConfigurationError(
+            "full_scaffold_selection.enabled must be true or false"
         )
     if not isinstance(config["sublocus_reassignment"]["enabled"], bool):
         raise CandidateConfigurationError(
             "sublocus_reassignment.enabled must be true or false"
         )
+    for key in ("fail_fast", "overwrite", "resume"):
+        if not isinstance(config["execution"][key], bool):
+            raise CandidateConfigurationError(
+                f"execution.{key} must be true or false"
+            )
+    for key in ("total_cpus", "maximum_parallel_work_units"):
+        value = config["execution"][key]
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, int) or value < 1
+        ):
+            raise CandidateConfigurationError(
+                f"execution.{key} must be null or an integer >= 1"
+            )
+    level = config["logging"]["level"]
+    if not isinstance(level, str) or not isinstance(
+        getattr(logging, level.upper(), None), int
+    ):
+        raise CandidateConfigurationError(f"Invalid logging.level: {level!r}")
     return config
 
 
@@ -295,26 +348,6 @@ def apply_overrides(config: dict[str, Any], arguments: argparse.Namespace) -> No
             config["execution"][key] = value
     if arguments.log_level:
         config["logging"]["level"] = arguments.log_level.upper()
-
-
-def configure_logging(stage_root: Path, level: str, dry_run: bool) -> None:
-    """Configure console and optional UTF-8 stage logging.
-
-    Args:
-        stage_root: Stage output root.
-        level: Logging level name.
-        dry_run: Avoid file creation when true.
-    """
-    numeric = getattr(logging, level.upper(), None)
-    if not isinstance(numeric, int):
-        raise ValueError(f"Invalid logging level: {level}")
-    handlers: list[logging.Handler] = [logging.StreamHandler()]
-    logging.basicConfig(
-        level=numeric,
-        format="%(asctime)s %(levelname)s %(threadName)s %(message)s",
-        handlers=handlers,
-        force=True,
-    )
 
 
 def read_tsv(path: Path) -> list[dict[str, str]]:
@@ -447,6 +480,158 @@ def interval_gap(first: tuple[int, int], second: tuple[int, int]) -> int:
     return max(0, max(first[0], second[0]) - min(first[1], second[1]))
 
 
+def query_signature(query_id: str) -> str | None:
+    """Return an Ext-aware Aa/Ab plus HD1/HD2 query signature."""
+
+    sublocus = re.match(r"^(?:Ext)?(Aa|Ab)(?:\d|_)", query_id)
+    hd_type = re.search(r"(?:^|_)HD([12])(?:[._]|$)", query_id)
+    if sublocus is None or hd_type is None:
+        return None
+    return f"{sublocus.group(1)}HD{hd_type.group(1)}"
+
+
+def _group_query_signature(
+    members: Sequence[MiniprotAlignment],
+) -> str | None:
+    signatures = {query_signature(item.query_id) for item in members}
+    if None in signatures or len(signatures) != 1:
+        return None
+    return next(iter(signatures))
+
+
+def _query_midpoint_fraction(alignment: MiniprotAlignment) -> float:
+    return (
+        (alignment.query_start + alignment.query_end)
+        / (2.0 * alignment.query_length)
+    )
+
+
+def can_rescue_fragmented_groups(
+    first: Sequence[MiniprotAlignment],
+    second: Sequence[MiniprotAlignment],
+    grouping: dict[str, Any],
+) -> bool:
+    """Recognize two ordered pieces of one divergent AaHD1 alignment.
+
+    The ordinary candidate rule remains deliberately local.  This rescue is
+    applied only after ordinary groups have been formed, and requires the two
+    groups to agree on an explicitly allowed biological query signature and to
+    cover different query portions in the strand-correct order.  Genomic
+    distance alone can therefore never merge neighboring HD genes.
+    """
+
+    rescue = grouping.get("fragmented_alignment_rescue", {})
+    if not rescue.get("enabled", False) or not first or not second:
+        return False
+    if first[0].scaffold != second[0].scaffold or first[0].strand != second[0].strand:
+        return False
+    signature = _group_query_signature(first)
+    if (
+        signature is None
+        or signature != _group_query_signature(second)
+        or signature not in rescue["allowed_query_signatures"]
+    ):
+        return False
+    first_intervals = [alignment_interval(item) for item in first]
+    second_intervals = [alignment_interval(item) for item in second]
+    first_span = (
+        min(start for start, _ in first_intervals),
+        max(end for _, end in first_intervals),
+    )
+    second_span = (
+        min(start for start, _ in second_intervals),
+        max(end for _, end in second_intervals),
+    )
+    gap = interval_gap(first_span, second_span)
+    if not grouping["maximum_gap_bp"] < gap <= rescue["maximum_gap_bp"]:
+        return False
+    combined_start = min(first_span[0], second_span[0])
+    combined_end = max(first_span[1], second_span[1])
+    if combined_end - combined_start > min(
+        grouping["maximum_candidate_span_bp"],
+        rescue["maximum_candidate_span_bp"],
+    ):
+        return False
+    first_midpoint = statistics.median(
+        _query_midpoint_fraction(item) for item in first
+    )
+    second_midpoint = statistics.median(
+        _query_midpoint_fraction(item) for item in second
+    )
+    genomic_direction = 1 if first_span[0] <= second_span[0] else -1
+    strand_direction = 1 if first[0].strand == "+" else -1
+    oriented_separation = (
+        (second_midpoint - first_midpoint)
+        * genomic_direction
+        * strand_direction
+    )
+    return oriented_separation >= float(
+        rescue["minimum_query_midpoint_separation"]
+    )
+
+
+def rescue_fragmented_alignment_groups(
+    groups: Sequence[Sequence[MiniprotAlignment]],
+    grouping: dict[str, Any],
+) -> list[
+    tuple[list[MiniprotAlignment], tuple[tuple[str, ...], ...]]
+]:
+    """Merge only adjacent ordinary groups and retain exact component IDs.
+
+    The retained component membership is later consumed by Stage 03.  It lets
+    the hint selector keep evidence from both rescued pieces without ever
+    treating the pieces as one Miniprot parent alignment or one AUGUSTUS hint
+    group.
+    """
+
+    by_scaffold_strand: dict[
+        tuple[str, str], list[list[MiniprotAlignment]]
+    ] = defaultdict(list)
+    for members in groups:
+        copied = list(members)
+        by_scaffold_strand[(copied[0].scaffold, copied[0].strand)].append(copied)
+    rescued_groups: list[
+        tuple[list[MiniprotAlignment], tuple[tuple[str, ...], ...]]
+    ] = []
+
+    def component_ids(
+        components: Sequence[Sequence[MiniprotAlignment]],
+    ) -> tuple[tuple[str, ...], ...]:
+        """Serialize original ordinary groups only when a rescue occurred."""
+
+        if len(components) < 2:
+            return ()
+        return tuple(
+            tuple(item.alignment_id for item in sorted(part, key=alignment_sort_key))
+            for part in components
+        )
+
+    for key in sorted(by_scaffold_strand):
+        ordered = sorted(
+            by_scaffold_strand[key],
+            key=lambda members: (
+                min(alignment_interval(item)[0] for item in members),
+                max(alignment_interval(item)[1] for item in members),
+                tuple(item.alignment_id for item in members),
+            ),
+        )
+        current = ordered[0]
+        current_components = [list(current)]
+        for following in ordered[1:]:
+            if can_rescue_fragmented_groups(current, following, grouping):
+                current_components.append(list(following))
+                current.extend(following)
+                current.sort(key=alignment_sort_key)
+            else:
+                rescued_groups.append((
+                    current, component_ids(current_components)
+                ))
+                current = following
+                current_components = [list(current)]
+        rescued_groups.append((current, component_ids(current_components)))
+    return rescued_groups
+
+
 def can_add_alignment(
     members: Sequence[MiniprotAlignment],
     alignment: MiniprotAlignment,
@@ -466,9 +651,7 @@ def can_add_alignment(
         return True, None
     if any(item.scaffold != alignment.scaffold for item in members):
         return False, "different_scaffold"
-    if config["require_same_strand"] and any(
-        item.strand != alignment.strand for item in members
-    ):
+    if any(item.strand != alignment.strand for item in members):
         return False, "different_strand"
     interval = alignment_interval(alignment)
     member_intervals = [alignment_interval(item) for item in members]
@@ -495,21 +678,16 @@ def can_add_alignment(
     old_end = max(item[1] for item in member_intervals)
     new_start = min(old_start, interval[0])
     new_end = max(old_end, interval[1])
-    if (
-        config["split_overbroad_components"]
-        and new_end - new_start > config["maximum_candidate_span_bp"]
-    ):
+    if new_end - new_start > config["maximum_candidate_span_bp"]:
         return False, "maximum_candidate_span"
     expansion = (new_end - new_start) - (old_end - old_start)
-    if (
-        config["split_overbroad_components"]
-        and expansion > config["maximum_single_alignment_expansion_bp"]
-    ):
+    if expansion > config["maximum_single_alignment_expansion_bp"]:
         return False, "maximum_single_alignment_expansion"
     queries = {item.query_id for item in members} | {alignment.query_id}
+    maximum_distinct_queries = config["maximum_distinct_queries"]
     if (
-        config["split_overbroad_components"]
-        and len(queries) > config["maximum_distinct_queries"]
+        maximum_distinct_queries is not None
+        and len(queries) > maximum_distinct_queries
     ):
         return False, "maximum_distinct_queries"
     return True, None
@@ -517,36 +695,24 @@ def can_add_alignment(
 
 def best_alignment(
     members: Sequence[MiniprotAlignment],
-    config: dict[str, Any] | None = None,
 ) -> MiniprotAlignment:
     """Choose the strongest alignment with fixed deterministic tie-breakers.
 
     Args:
         members: Nonempty candidate members.
-        config: Optional best-alignment configuration.
-
     Returns:
         Highest evidence, coverage, identity, and aligned-length member, with
         alignment ID as the final ascending tie-breaker.
     """
-    tie_breakers = (
-        config["tie_breakers"]
-        if config is not None
-        else ["query_coverage", "identity", "aligned_query_aa", "alignment_id"]
-    )
-
     def rank(item: MiniprotAlignment) -> tuple[Any, ...]:
-        """Build a configured ranking with ascending alignment-ID tie-break."""
-        values: list[Any] = [-item.evidence_score]
-        for name in tie_breakers:
-            if name == "alignment_id":
-                values.append(item.alignment_id)
-            elif name == "identity":
-                values.append(-(item.identity if item.identity is not None else -1.0))
-            else:
-                values.append(-getattr(item, name))
-        values.append(item.alignment_id)
-        return tuple(values)
+        """Build the stable evidence/coverage/identity/length ranking."""
+        return (
+            -item.evidence_score,
+            -item.query_coverage,
+            -(item.identity if item.identity is not None else -1.0),
+            -item.aligned_query_aa,
+            item.alignment_id,
+        )
 
     return sorted(members, key=rank)[0]
 
@@ -562,7 +728,9 @@ def build_gene_candidates(
     propose membership, but every addition must satisfy span, expansion,
     distinct-query, strand, record, and scaffold constraints. Thus transitive
     A–B–C bridging cannot violate a hard bound; the rejected alignment begins
-    another candidate and is never discarded.
+    another candidate and is never discarded. The distinct-query constraint is
+    applied only when configured; it is normally disabled because reference
+    library size is not evidence for an additional genomic locus.
 
     Args:
         record: Stage-01 FASTA-record row.
@@ -602,33 +770,40 @@ def build_gene_candidates(
                     "A proximate component was split to preserve hard candidate constraints."
                 ))
     provisional = []
-    for members in groups:
+    for members, fragment_components in rescue_fragmented_alignment_groups(
+        groups, config
+    ):
         members.sort(key=alignment_sort_key)
         starts_ends = [alignment_interval(item) for item in members]
         provisional.append((
             members[0].scaffold,
             min(item[0] for item in starts_ends),
             max(item[1] for item in starts_ends),
-            members[0].strand if config["require_same_strand"] else strand_summary(
-                item.strand for item in members
-            ),
+            members[0].strand,
             tuple(item.alignment_id for item in members),
             members,
+            fragment_components,
         ))
     provisional.sort(key=lambda item: item[:5])
     candidates: list[GeneCandidate] = []
     memberships: list[CandidateMember] = []
-    for index, (scaffold, start, end, strand, _, members) in enumerate(provisional, 1):
+    for index, (
+        scaffold, start, end, strand, _, members, fragment_components
+    ) in enumerate(provisional, 1):
         candidate_id = f"{record['record_key']}.cand.{index:03d}"
-        strongest = best_alignment(members, config["best_alignment"])
+        strongest = best_alignment(members)
         identities = [item.identity for item in members if item.identity is not None]
         frameshifts = [item.frameshifts for item in members if item.frameshifts is not None]
         stops = [item.stop_codons for item in members if item.stop_codons is not None]
         queries = tuple(sorted({item.query_id for item in members}))
-        flags = []
+        flags = ["fragment_gap_rescued"] if fragment_components else []
         if end - start > config["maximum_candidate_span_bp"]:
             flags.append("broad_candidate")
-        if len(queries) > config["maximum_distinct_queries"]:
+        maximum_distinct_queries = config["maximum_distinct_queries"]
+        if (
+            maximum_distinct_queries is not None
+            and len(queries) > maximum_distinct_queries
+        ):
             flags.append("many_distinct_queries")
         candidate = GeneCandidate(
             candidate_id, record["record_key"], record["record_key"],
@@ -641,9 +816,18 @@ def build_gene_candidates(
             max(item.aligned_query_aa for item in members),
             min(frameshifts) if frameshifts else None,
             min(stops) if stops else None, tuple(flags),
+            fragment_components=fragment_components,
         )
         candidates.append(candidate)
         for flag in flags:
+            if flag == "fragment_gap_rescued":
+                alerts.append(make_alert(
+                    record, scaffold, flag, "INFO",
+                    f"Candidate {candidate_id} joined strand-ordered AaHD1 "
+                    "query fragments across the configured rescue gap.",
+                    related_candidate_ids=(candidate_id,),
+                ))
+                continue
             alerts.append(make_alert(
                 record, scaffold, flag, "WARNING",
                 f"Candidate {candidate_id} exceeds configured {flag} guidance.",
@@ -699,10 +883,6 @@ def build_neighborhoods(
         constrained = False
         for index, members in enumerate(groups):
             if any(item.scaffold != candidate.scaffold for item in members):
-                continue
-            if config["strand_policy"] == "same_strand" and any(
-                item.strand != candidate.strand for item in members
-            ):
                 continue
             start = min(item.start for item in members)
             end = max(item.end for item in members)
@@ -883,16 +1063,17 @@ def classify_selected_neighborhood_sublocus(
 ) -> list[dict[str, Any]]:
     """Assign one selected neighborhood using unique Schizophyllum queries.
 
-    Query IDs beginning with ``Aa`` or ``Ab`` are the only votes. All other
-    query classes are retained as outgroup diagnostics but cannot influence
-    the result. Equal votes preserve the original extraction sublocus.
+    Query IDs beginning with ``Aa``, ``Ab``, ``ExtAa``, or ``ExtAb`` vote for
+    their named sublocus. All other query classes are retained as outgroup
+    diagnostics but cannot influence the result. Equal votes preserve the
+    original extraction sublocus.
     """
     query_ids = set(neighborhood.distinct_query_ids)
     aa_ids = sorted(
-        item for item in query_ids if re.match(r"^Aa(?:\d|_)", item)
+        item for item in query_ids if re.match(r"^(?:Ext)?Aa(?:\d|_)", item)
     )
     ab_ids = sorted(
-        item for item in query_ids if re.match(r"^Ab(?:\d|_)", item)
+        item for item in query_ids if re.match(r"^(?:Ext)?Ab(?:\d|_)", item)
     )
     outgroups = sorted(query_ids - set(aa_ids) - set(ab_ids))
     original = record["locus"]
@@ -1043,6 +1224,10 @@ def gene_row(candidate: GeneCandidate, root: Path) -> dict[str, Any]:
         "start_1based": start_1, "end_1based_inclusive": end_1,
         "span_bp": candidate.span_bp, "alignment_count": candidate.alignment_count,
         "alignment_ids": ";".join(candidate.alignment_ids),
+        "fragment_component_alignment_ids": (
+            json.dumps(candidate.fragment_components, separators=(",", ":"))
+            if candidate.fragment_components else ""
+        ),
         "distinct_query_count": candidate.distinct_query_count,
         "query_ids": ",".join(candidate.query_ids),
         "best_alignment_id": candidate.best_alignment_id,
@@ -1346,15 +1531,20 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
         Path(config["pipeline"]["output_root"])
     )
     root = pipeline_paths.root
-    configure_logging(root, config["logging"]["level"], arguments.dry_run)
+    configure_stage_logging(
+        root,
+        STAGE_NAME,
+        config["logging"]["level"],
+        dry_run=arguments.dry_run,
+    )
     upstream_path = Path(config["upstream"]["miniprot_manifest"])
     upstream = validate_upstream_manifest(
         upstream_path,
         "01_miniprot",
         SCHEMA_VERSION,
         "completed",
-        config["upstream"]["verify_hashes"],
-        config["upstream"]["allow_upstream_failures"],
+        True,
+        False,
     )
     records, grouped = load_sample_centric_upstream(upstream, upstream_path)
     allocation = resolve_cpu_allocation(
@@ -1374,6 +1564,7 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
     write_resolved_config(config, pipeline_paths.resolved_config, STAGE_NAME)
     upstream_hash = sha256_file(upstream_path)
     relevant_hash = configuration_hash({
+        "stage_version": STAGE_VERSION,
         "candidate_grouping": config["candidate_grouping"],
         "candidate_neighborhoods": config["candidate_neighborhoods"],
         "full_scaffold_selection": config["full_scaffold_selection"],
@@ -1386,7 +1577,7 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
         status_path = per_record_dir(root, records[key]).parent / "contig_manifest.json"
         if config["execution"]["resume"] and resume_valid(
             status_path, root, upstream_hash, relevant_hash, signature,
-            config["provenance"]["verify_existing_outputs_on_resume"],
+            True,
         ):
             result = process_record(records[key], grouped.get(key, []), config)
             result.reused = True
@@ -1415,7 +1606,7 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
             write_record_outputs(
                 root, records[result.record_key], result, upstream_hash,
                 relevant_hash, alignment_signature(grouped.get(result.record_key, [])),
-                config["provenance"]["hash_outputs"],
+                True,
             )
     reassignment_path = pipeline_paths.summaries / "sublocus_reassignment.tsv"
     reassignment_rows = sorted(
@@ -1430,8 +1621,7 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
     )
     output_entries: list[dict[str, Any]] = [{
         "path": relative_path(reassignment_path, root),
-        "sha256": sha256_file(reassignment_path)
-        if config["provenance"]["hash_outputs"] else None,
+        "sha256": sha256_file(reassignment_path),
         "size_bytes": reassignment_path.stat().st_size,
     }]
     work_entries = [{
@@ -1479,7 +1669,7 @@ def run_stage(config_path: Path, arguments: argparse.Namespace) -> int:
         "upstream": {
             "stage": "01_miniprot", "manifest_path": relative_path(upstream_path, root),
             "manifest_sha256": upstream_hash, "verified": True,
-            "hash_verification": config["upstream"]["verify_hashes"],
+            "hash_verification": True,
         },
         "config": {
             "source_path": str(config_path),

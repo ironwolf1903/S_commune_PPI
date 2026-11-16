@@ -7,78 +7,42 @@
 #SBATCH --mail-type=NONE
 #SBATCH --mem-per-cpu=4096M
 #SBATCH --time=02:00:00
-#SBATCH --output=SLURM/gene_prediction/miniprot_%j.out
+#SBATCH --output=SLURM/gene_prediction/%x_%A_%a.out
+#SBATCH --error=SLURM/gene_prediction/%x_%A_%a.err
 
 set -euo pipefail
 
-# Stage 01: run protein-to-genome miniprot alignments for every FASTA record.
-#
-# Submit directly with:
-#   sbatch scripts/hd_gene_prediction/01_miniprot/run_miniprot.sh
-#
-# This script accepts no arguments.
-# Shared project and Conda settings are loaded from:
-#   src/configuration/env.sh
-#
-# The fixed stage configuration is:
-#   configs/hd_gene_prediction/stage_yamls/miniprot.yaml
-
-if [[ $# -ne 0 ]]; then
-    echo "run_miniprot.sh accepts no arguments." >&2
-    exit 2
-fi
-
 ENV_FILE="/dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/scripts/configuration/env.sh"
-
-if [[ ! -f "${ENV_FILE}" ]]; then
-    echo "Required environment file not found: ${ENV_FILE}" >&2
-    exit 1
-fi
-
-# env.sh defines PROJECT_ROOT, CONDA_ROOT and the stage-specific
-# Conda environment names, and initializes Conda.
+[[ -f "${ENV_FILE}" ]] || { echo "Required environment file not found: ${ENV_FILE}" >&2; exit 1; }
 # shellcheck source=/dev/null
 source "${ENV_FILE}"
-
-: "${PROJECT_ROOT:?PROJECT_ROOT is not set by ${ENV_FILE}}"
-: "${CONDA_ROOT:?CONDA_ROOT is not set by ${ENV_FILE}}"
-: "${MINIPROT_ENV:?MINIPROT_ENV is not set by ${ENV_FILE}}"
-
-CONFIG_PATH="${PROJECT_ROOT}/configs/hd_gene_prediction/stage_yamls/miniprot.yaml"
-PYTHON_SCRIPT="${PROJECT_ROOT}/scripts/hd_gene_prediction/01_miniprot/run_miniprot.py"
-
-if [[ ! -f "${CONFIG_PATH}" ]]; then
-    echo "Configuration file not found: ${CONFIG_PATH}" >&2
-    exit 1
-fi
-
-if [[ ! -f "${PYTHON_SCRIPT}" ]]; then
-    echo "Python stage script not found: ${PYTHON_SCRIPT}" >&2
-    exit 1
-fi
-
+: "${PROJECT_ROOT:?PROJECT_ROOT is not set}"
+: "${MINIPROT_ENV:?MINIPROT_ENV is not set}"
 conda activate "${MINIPROT_ENV}"
 
-export OMP_NUM_THREADS=1
-export MKL_NUM_THREADS=1
-export OPENBLAS_NUM_THREADS=1
-export NUMEXPR_NUM_THREADS=1
+# shellcheck source=/dev/null
+source "${PROJECT_ROOT}/scripts/hd_gene_prediction/slurm_common.sh"
+CONFIG_PATH="${PROJECT_ROOT}/configs/hd_gene_prediction/stage_yamls/miniprot.yaml"
+PYTHON_SCRIPT="${PROJECT_ROOT}/scripts/hd_gene_prediction/01_miniprot/run_miniprot.py"
+OUTPUT_ROOT="${PROJECT_ROOT}/data/hd_gene_prediction"
+export HD_STAGE="01_miniprot"
+export HD_OUTPUT_DIRECTORY="${OUTPUT_ROOT}"
+export HD_STAGE_MANIFEST="${OUTPUT_ROOT}/manifests/01_miniprot.json"
+export HD_PIPELINE_LOG="${OUTPUT_ROOT}/logs/01_miniprot/run_${SLURM_ARRAY_JOB_ID:-${SLURM_JOB_ID:-interactive}}_${SLURM_ARRAY_TASK_ID:-main}.log"
 
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 cd "${PROJECT_ROOT}"
-
-echo "Stage: 01_miniprot"
-echo "Repository root: ${PROJECT_ROOT}"
-echo "Environment file: ${ENV_FILE}"
-echo "Configuration: ${CONFIG_PATH}"
-echo "Conda environment: ${MINIPROT_ENV}"
-echo "Python executable: $(command -v python)"
-echo "Miniprot executable: $(command -v miniprot)"
-echo "Slurm job ID: ${SLURM_JOB_ID:-not_running_under_slurm}"
-echo "Allocated CPUs: ${SLURM_CPUS_PER_TASK:-unknown}"
-echo "Host: $(hostname)"
-echo "Started: $(date --iso-8601=seconds)"
-
-python "${PYTHON_SCRIPT}" \
-    --config "${CONFIG_PATH}"
-
-echo "Completed: $(date --iso-8601=seconds)"
+hd_job_start "${HD_STAGE}" "${CONFIG_PATH}" \
+    "${OUTPUT_ROOT}/run_config.resolved.yaml" \
+    "FASTA/query paths declared in ${CONFIG_PATH}" "${OUTPUT_ROOT}"
+hd_install_exit_trap
+hd_require_file "${CONFIG_PATH}" "Configuration"
+hd_require_file "${PYTHON_SCRIPT}" "Stage script"
+hd_require_executable miniprot "Miniprot"
+hd_log_executable "miniprot" miniprot
+ARRAY_ARGS=()
+if [[ -n "${SLURM_ARRAY_TASK_ID:-}" ]]; then
+    ARRAY_ARGS=(--array-index "${SLURM_ARRAY_TASK_ID}")
+    hd_use_array_receipt "$@"
+fi
+hd_run python "${PYTHON_SCRIPT}" --config "${CONFIG_PATH}" "${ARRAY_ARGS[@]}" "$@"

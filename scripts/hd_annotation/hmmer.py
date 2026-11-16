@@ -75,10 +75,33 @@ class HdCandidate:
     support_intersection_end: int | None
     support_union_start: int
     support_union_end: int
+    component_hits: tuple[HmmerHit, ...]
 
     @property
     def number_of_supporting_hmms(self) -> int:
         return len(self.supporting_hmms)
+
+    @property
+    def representative_fragments(self) -> tuple[HmmerHit, ...]:
+        """Fragments belonging to the selected profile within this candidate."""
+
+        representative = self.representative_hit
+        return tuple(
+            hit for hit in self.component_hits
+            if hit.domain_id == representative.domain_id
+            and hit.hmm_name == representative.hmm_name
+            and hit.hmm_accession == representative.hmm_accession
+        )
+
+    @property
+    def selected_hmm_fragment_count(self) -> int:
+        return len(self.representative_fragments)
+
+    @property
+    def selected_hmm_coverage(self) -> float:
+        fragments = self.representative_fragments
+        covered = _interval_union_length((hit.hmm_from, hit.hmm_to) for hit in fragments)
+        return covered / self.representative_hit.hmm_model_length
 
     def to_dict(self, analysis_group: str = "") -> dict[str, object]:
         hit = self.representative_hit
@@ -89,10 +112,11 @@ class HdCandidate:
             "candidate_number": self.candidate_number,
             "representative_hmm": hit.domain_id,
             "representative_hmm_source": hit.hmm_source,
-            "selected_hd_start": hit.ali_from,
-            "selected_hd_end": hit.ali_to,
-            "selected_hd_length": hit.ali_length,
-            "selected_hmm_coverage": hit.hmm_coverage,
+            "selected_hd_start": self.support_union_start,
+            "selected_hd_end": self.support_union_end,
+            "selected_hd_length": self.support_union_end - self.support_union_start + 1,
+            "selected_hmm_fragment_count": self.selected_hmm_fragment_count,
+            "selected_hmm_coverage": self.selected_hmm_coverage,
             "selected_domain_ievalue": hit.domain_ievalue,
             "selected_domain_bitscore": hit.domain_bitscore,
             "raw_hit_count": self.raw_hit_count,
@@ -315,8 +339,10 @@ def select_best_hit(hits: Iterable[HmmerHit]) -> HmmerHit | None:
 def cluster_hd_candidates(
     hits: Iterable[HmmerHit],
     overlap_fraction: float = 0.5,
+    fragment_max_sequence_gap: int = 100,
+    fragment_max_sequence_overlap: int = 20,
 ) -> list[HdCandidate]:
-    """Cluster profile matches into biological candidates by alignment overlap."""
+    """Cluster overlapping profiles and collinear fragments into HD candidates."""
 
     hit_list = sorted(
         hits,
@@ -326,6 +352,8 @@ def cluster_hd_candidates(
         return []
     if not 0 < overlap_fraction <= 1:
         raise ValueError("Candidate overlap fraction must be greater than 0 and at most 1.")
+    if fragment_max_sequence_gap < 0 or fragment_max_sequence_overlap < 0:
+        raise ValueError("Fragment sequence gap and overlap limits must be non-negative.")
 
     parents = list(range(len(hit_list)))
 
@@ -343,7 +371,15 @@ def cluster_hd_candidates(
 
     for left in range(len(hit_list)):
         for right in range(left + 1, len(hit_list)):
-            if _overlap_relative_to_shorter(hit_list[left], hit_list[right]) >= overlap_fraction:
+            if (
+                _overlap_relative_to_shorter(hit_list[left], hit_list[right]) >= overlap_fraction
+                or _are_collinear_fragments(
+                    hit_list[left],
+                    hit_list[right],
+                    fragment_max_sequence_gap,
+                    fragment_max_sequence_overlap,
+                )
+            ):
                 union(left, right)
 
     components: dict[int, list[HmmerHit]] = {}
@@ -375,9 +411,52 @@ def cluster_hd_candidates(
                 support_intersection_end=intersection_end,
                 support_union_start=min(hit.ali_from for hit in component),
                 support_union_end=max(hit.ali_to for hit in component),
+                component_hits=tuple(component),
             )
         )
     return candidates
+
+
+def _are_collinear_fragments(
+    first: HmmerHit,
+    second: HmmerHit,
+    max_sequence_gap: int,
+    max_sequence_overlap: int,
+) -> bool:
+    """Return whether two passing hits are ordered pieces of one HMM domain.
+
+    A genuine tandem repeat restarts at the beginning of the HMM and therefore
+    fails the strictly increasing, non-overlapping model-coordinate test.
+    """
+
+    if (
+        first.input_name != second.input_name
+        or first.protein_id != second.protein_id
+        or first.domain_id != second.domain_id
+        or first.hmm_name != second.hmm_name
+        or first.hmm_accession != second.hmm_accession
+    ):
+        return False
+    left, right = sorted((first, second), key=lambda hit: (hit.hmm_from, hit.hmm_to))
+    if right.hmm_from <= left.hmm_to or right.ali_from < left.ali_from:
+        return False
+    sequence_gap = right.ali_from - left.ali_to - 1
+    return -max_sequence_overlap <= sequence_gap <= max_sequence_gap
+
+
+def _interval_union_length(intervals: Iterable[tuple[int, int]]) -> int:
+    ordered = sorted((min(start, end), max(start, end)) for start, end in intervals)
+    if not ordered:
+        return 0
+    total = 0
+    current_start, current_end = ordered[0]
+    for start, end in ordered[1:]:
+        if start <= current_end + 1:
+            current_end = max(current_end, end)
+        else:
+            total += current_end - current_start + 1
+            current_start, current_end = start, end
+    return total + current_end - current_start + 1
 
 
 def select_best_candidate(
@@ -423,6 +502,36 @@ def validate_internal_threshold_metadata(domain: DomainConfig) -> None:
         )
 
 
+def read_hmm_metadata(path: Path) -> dict[str, object]:
+    """Read provenance fields from the first profile in an HMMER file.
+
+    Pfam's distributed HMMs record their build command in ``BM``.  Exposing
+    that line in the resolved configuration makes it explicit whether the
+    official profile was trained from SEED.ann without changing how searches
+    are performed.
+    """
+
+    fields: dict[str, str] = {}
+    wanted = {"NAME", "ACC", "DESC", "LENG", "NSEQ", "DATE", "BM"}
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        for raw_line in handle:
+            line = raw_line.rstrip("\n")
+            if line.startswith("HMM "):
+                break
+            key, _, value = line.partition(" ")
+            if key in wanted and key not in fields:
+                fields[key] = value.strip()
+    return {
+        "hmm_name": fields.get("NAME", ""),
+        "hmm_accession": fields.get("ACC", ""),
+        "hmm_description": fields.get("DESC", ""),
+        "hmm_model_length": _parse_optional_header_int(fields.get("LENG")),
+        "hmm_training_sequence_count": _parse_optional_header_int(fields.get("NSEQ")),
+        "hmm_build_date": fields.get("DATE", ""),
+        "hmm_build_command": fields.get("BM", ""),
+    }
+
+
 def describe_post_filter(post_filter: PostFilterConfig) -> str:
     """Return an unambiguous human-readable post-filter description."""
 
@@ -466,6 +575,15 @@ def _parse_int(value: str) -> int:
         return int(value)
     except ValueError as exc:
         raise ValueError(f"Could not parse HMMER integer value `{value}`") from exc
+
+
+def _parse_optional_header_int(value: str | None) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
 
 
 def _safe_filename(value: str) -> str:

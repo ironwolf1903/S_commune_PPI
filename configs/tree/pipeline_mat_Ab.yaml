@@ -1,0 +1,58 @@
+# Independent A-beta run: never initialize/archive the A-alpha output root.
+# Queue/resources are CLI options of 00_pipeline/submit_pipeline.py.
+inputs:
+  embedding_config: ../embeddings/embeddings.yaml
+  allele_assignments: ../../data/embeddings/analysis/full_context_pre_homeodomain/alleles/hdbscan_native/tables/assignments/allele_assignment.tsv
+  include_references: true
+  outgroups: ../../data/tree/reference/outgroups.tsv
+
+selection:
+  subloci: [mat_Ab]
+
+output:
+  directory: ../../data/tree/full_length_mat_Ab
+
+preparation:
+  region: full_length
+  deduplicate: true  # Exact amino-acid identity within HD class; preserve all allele memberships.
+
+alignment:
+  engine: mafft
+  threads: 16
+  seed: 42
+  mafft:
+    executable: /dss/dsshome1/04/ra28fib/miniconda3/envs/iqtree/bin/mafft
+    strategy: auto
+
+inference:
+  executable: /dss/dsshome1/04/ra28fib/miniconda3/envs/iqtree/bin/iqtree3
+  model: MFP
+  threads: 16
+  auto_threads: true
+  seed: 42
+  bootstrap_replicates: 5000  # Stabilize UFBoot estimates; not a guarantee of higher support.
+  alrt_replicates: 1000
+  site_filter:
+    minimum_occupancy: 0.1
+    maximum_ambiguous_fraction: 0.5
+  rooting:
+    enabled: true
+    minimum_shared_ingroup_sites: 30
+    minimum_shared_fraction: 0.1
+
+visualization:
+  dpi: 220
+  width: 32
+  tip_height: 0.24
+  font_size: 7
+  branch_lengths: true
+  show_support: true
+  minimum_support: 80
+  connector_alpha: 0.4
+  label_gap_points: 3
+  connector_gap_points: 0.8
+  scale_tick_count: 8
+  branch_view: ingroup_zoom  # Full outgroup-rooted view is also saved under full_scale/.
+
+execution:
+  existing_output: archive  # Only the independent full_length_mat_Ab run can be archived.

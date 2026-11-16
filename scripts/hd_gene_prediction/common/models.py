@@ -178,6 +178,7 @@ class WorkUnitResult:
     commands: list[list[str]] = field(default_factory=list)
     error: str | None = None
     reused: bool = False
+    flank_alignments: list[MiniprotAlignment] = field(default_factory=list)
 
     @property
     def passing_count(self) -> int:
@@ -196,6 +197,11 @@ class WorkUnitResult:
             Count with ``filter_status`` equal to ``REJECT``.
         """
         return sum(item.filter_status == "REJECT" for item in self.alignments)
+
+    @property
+    def passing_flank_count(self) -> int:
+        """Return passing alignments from the isolated flank-query channel."""
+        return sum(item.filter_status == "PASS" for item in self.flank_alignments)
 
 
 @dataclass(frozen=True)
@@ -257,6 +263,9 @@ class GeneCandidate:
         query_ids: Sorted distinct supporting queries.
         best_evidence_score: Strongest unchanged stage-01 evidence score.
         candidate_flags: Non-fatal broadness or query-count flags.
+        fragment_components: Original ordinary candidate components joined by
+            the narrowly scoped fragmented-alignment rescue. Empty for every
+            candidate that was not rescued.
     """
 
     candidate_id: str
@@ -287,6 +296,7 @@ class GeneCandidate:
     original_sublocus: str = ""
     inferred_sublocus: str = ""
     reassigned: bool = False
+    fragment_components: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -394,108 +404,3 @@ class CandidateWorkUnitResult:
     error: str | None = None
     reused: bool = False
     sublocus_reassignments: list[dict[str, Any]] = field(default_factory=list)
-
-
-@dataclass(frozen=True)
-class ProteinHint:
-    """Represent one AUGUSTUS protein-derived structural hint.
-
-    Attributes:
-        hint_id: Deterministic record-local hint identifier.
-        group_id: Alignment-specific AUGUSTUS hint group.
-        alignment_id: Source stage-01 alignment identifier for ``CDSpart``;
-            empty for candidate-level structural hints.
-        candidate_id: Selected stage-02 candidate identifier.
-        neighborhood_id: Selected stage-02 neighborhood identifier.
-        record_key: Source FASTA record key.
-        sample: Sample label.
-        locus: Mating-type sublocus.
-        scaffold: Original FASTA record identifier used as the GFF seqid.
-        feature_type: ``CDSpart``, ``intron``, ``genicpart``, or ``irpart``.
-        start: Zero-based included genomic start.
-        end: Zero-based excluded genomic end.
-        strand: Original miniprot alignment strand.
-        score: Unchanged normalized alignment or candidate evidence score.
-        priority: AUGUSTUS priority derived from the configured score bins.
-        source: AUGUSTUS protein-hint source code.
-        selected: Whether the owning neighborhood was selected upstream.
-        phase: Native miniprot CDS phase for ``CDSpart`` or ``.`` for intron
-            and candidate-level non-frame-specific hints.
-        extra_attributes: Deterministically ordered feature-specific GFF3
-            attributes, used for inferred terminal-extension diagnostics.
-    """
-
-    hint_id: str
-    group_id: str
-    alignment_id: str
-    candidate_id: str
-    neighborhood_id: str
-    record_key: str
-    sample: str
-    locus: str
-    scaffold: str
-    feature_type: str
-    start: int
-    end: int
-    strand: str
-    score: float
-    priority: int
-    source: str
-    selected: bool = True
-    phase: str = "."
-    extra_attributes: tuple[tuple[str, str], ...] = ()
-
-
-@dataclass(frozen=True)
-class HintGroup:
-    """Summarize one logical alignment or candidate-structure hint group.
-
-    Attributes:
-        group_id: Deterministic AUGUSTUS group identifier.
-        alignment_id: Source alignment identifier, or empty for candidate
-            structural evidence.
-        candidate_id: Owning selected candidate.
-        segment_count: Number of distinct features in the group.
-        minimum_start: Minimum one-based inclusive hint start.
-        maximum_end: Maximum one-based inclusive hint end.
-        strand: Alignment strand shared by all group segments.
-        evidence_score: Unchanged normalized alignment or candidate score.
-    """
-
-    group_id: str
-    alignment_id: str
-    candidate_id: str
-    segment_count: int
-    minimum_start: int
-    maximum_end: int
-    strand: str
-    evidence_score: float
-
-
-@dataclass
-class HintWorkUnitResult:
-    """Contain stage-03 outputs for one record-level work unit.
-
-    Attributes:
-        record_key: Source FASTA record key.
-        status: ``completed``, ``empty``, or ``failed``.
-        hints: Deterministically ordered distinct protein hints.
-        hint_groups: Alignment-level hint summaries.
-        alerts: Non-fatal audit alerts.
-        error: Genuine failure description, otherwise ``None``.
-        reused: Whether validated resume state supplied this result.
-        statistics: Record-local hint-type and clipping audit counters.
-        diagnostics: Candidate-level adaptive-expansion audit rows.
-        alignment_rankings: Parent-alignment selection and emission audit rows.
-    """
-
-    record_key: str
-    status: str
-    hints: list[ProteinHint] = field(default_factory=list)
-    hint_groups: list[HintGroup] = field(default_factory=list)
-    alerts: list[dict[str, Any]] = field(default_factory=list)
-    error: str | None = None
-    reused: bool = False
-    statistics: dict[str, int] = field(default_factory=dict)
-    diagnostics: list[dict[str, Any]] = field(default_factory=list)
-    alignment_rankings: list[dict[str, Any]] = field(default_factory=list)

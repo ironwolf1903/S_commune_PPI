@@ -1,0 +1,26 @@
+# Stage 03: separate Aa/Ab MMseqs clustering, conservative labels, and export.
+pipeline_config: pipeline.yaml
+
+upstream:
+  manifest: ../../data/reference_expansion/02_filter_validate/manifest.json
+
+mmseqs:
+  executable: ${CONDA_ROOT}/envs/${HD_REFERENCE_EXPANSION_ENV}/bin/mmseqs
+  mat_Aa:
+    minimum_sequence_identity: 0.60
+    coverage: 0.90
+    coverage_mode: 0
+    cluster_mode: 0
+    evalue: 1.0e-25
+    sensitivity: 7.5
+  mat_Ab:
+    minimum_sequence_identity: 0.50
+    coverage: 0.8
+    coverage_mode: 0
+    cluster_mode: 0
+    evalue: 1.0e-25
+    sensitivity: 7.5
+
+library:
+  include_hd_only_without_gene_label: true
+  require_auxiliary_hmm_support: false

@@ -21,76 +21,69 @@ sbatch run_hd_annotation.sh
 
 ## Protein embedding generation and analysis
 
+Generation accepts full-length proteins and can derive pre-homeodomain residue
+and pooled views using `embedding.slicing.hd_annotation_dir` in the generation
+YAML. ProtT5 processes each complete sequence once; derived vectors retain
+full-protein context. Analysis selects `defaults.embedding_view: full_length`
+or `pre_homeodomain` pooled vectors. The current generation includes
+all curated Aα/Aβ S. commune predictions and main reference sets (845 proteins,
+excluding singleton/context/archive files). See the
+[generation README](scripts/embeddings/generation/README.md) for cached CPU
+re-slicing, coordinate validation and output layout.
+
 The embedding workflow is organized under `scripts/embeddings/`:
 
-- `generation/embed.py` generates pooled ProtT5 embeddings from configured
-  FASTA datasets.
-- `analysis/analysis_common.py` is shared library code for loading, metadata,
+- `generation/embed.py` generates full-length residue/pooled ProtT5 embeddings
+  and annotation-derived pre-HD views from configured FASTAs.
+- `analysis/orchestration/run_analysis.sh` is the canonical CPU submitter; by default it
+  computes clusters/diagnostics and then plots them in the same job.
+- `analysis/shared/` contains configuration, loading, metadata,
   dimensionality reduction, and statistics; it is not an executable stage.
-- `analysis/clustering/clustering.py` performs unsupervised clustering and
-  cluster-space diagnostics.
-- `analysis/plotting/plotting.py` creates independent PCA/UMAP/t-SNE views and
-  biological-label permutation baselines.
+- `analysis/clustering/` contains reusable estimators and a pooled cluster-only
+  shortcut; `analysis/plotting/` contains reusable projection helpers and a
+  pooled plot-only shortcut. These are not mandatory separate job stages.
 
-```text
-Stage-05 renamed FASTAs
-          |
-          v
-generation/embed.py
-          |
-          v
-pooled embedding HDF5 + metadata TSV
-          |                         |
-          v                         v
-clustering.py                  plotting.py
-          |                         |
-          v                         v
-cluster TSVs, heatmaps,        coordinates and figures
-representatives, diagnostics
-```
+The embedding workflow uses two YAMLs:
 
-Plotting can run directly on pooled embeddings. Cluster-colored plots are an
-optional use of clustering outputs, not a prerequisite for visualization.
+- `configs/embeddings/embeddings.yaml`: FASTAs, reference status, model and
+  embedding output locations.
+- `configs/embeddings/analysis.yaml`: named pooled analyses,
+  clustering settings, shared defaults and 2D/3D visualization settings.
 
-The current YAML files are:
-
-```text
-configs/embeddings/embeddings.yaml
-configs/embeddings/analysis_inputs.yaml
-configs/embeddings/clustering.yaml
-configs/embeddings/plotting.yaml
-```
-
-Run locally from the repository root:
+Pooled runs cluster native/PCA/UMAP vectors on CPUs. Alignment, vcMSA, residue-site
+distances, PCoA and GPU execution have been removed from embedding analysis;
+residue caches remain available to the separate tree pipeline and standalone
+visualizations. Clustering dimensions are independent of visualization dimensions.
 
 ```bash
 python scripts/embeddings/generation/embed.py \
   --config configs/embeddings/embeddings.yaml
-python -m scripts.embeddings.analysis.clustering.clustering \
-  --config configs/embeddings/clustering.yaml
-python -m scripts.embeddings.analysis.plotting.plotting \
-  --config configs/embeddings/plotting.yaml
+
+# All enabled analyses and PNG plots:
+sbatch scripts/embeddings/analysis/orchestration/run_analysis.sh
+
+# Select one run or replot saved results:
+sbatch scripts/embeddings/analysis/orchestration/run_analysis.sh --run pooled_native
+sbatch scripts/embeddings/analysis/orchestration/run_analysis.sh --stage plot
 ```
 
-The two analysis stages have CPU-only LRZ wrappers:
-
-```bash
-sbatch scripts/embeddings/analysis/clustering/run_clustering.sh
-sbatch scripts/embeddings/analysis/plotting/run_plotting.sh
-```
-
-Detailed schemas, output semantics, and environment setup are documented in
-`scripts/embeddings/analysis/ANALYSIS.md`.
+Outputs are grouped by run under `data/embeddings/analysis/`, with independent
+HD-class shards and plot folders. The previous inputs/clustering/plotting YAMLs
+have been retired. Detailed configuration, migration and scientific semantics
+are documented in `scripts/embeddings/analysis/shared/CONFIGURATION.md`.
+Start with the [embedding workflow guide](scripts/embeddings/README.md) or
+[analysis job/stage guide](scripts/embeddings/analysis/README.md) for execution
+order, commands, dependencies and the repository/output maps.
 
 ## Protein-guided AUGUSTUS HD prediction
 
 The authoritative computational pipeline is under
-`scripts/hd_gene_prediction/`: filtered miniprot alignment, constrained
-candidates/neighborhoods with optional sublocus reassignment, adaptive
-AUGUSTUS hint generation, and complete-record AUGUSTUS/HMMER prediction and
-candidate ranking. Stage 05 collapses final proteins by their authoritative
-selected genomic neighborhood, resolves ti/ai labels only for samples with
-multiple Aa or Ab instances, then renames and exports the Stage-04 FASTA.
+`scripts/hd_gene_prediction/`: filtered Miniprot alignment, constrained
+candidates/neighborhoods with optional sublocus reassignment, minimal
+structural hints, and complete-record AUGUSTUS prediction followed by simple
+HMM assignment and validation. Stage 05 collapses final proteins by their
+authoritative selected genomic neighborhood, resolves ti/ai labels only for
+samples with multiple Aa or Ab instances, then renames and exports the Stage-04 FASTA.
 Each FASTA record is an independent sample/locus/contig work unit, including
 records from a multi-record FASTA.
 
@@ -111,7 +104,8 @@ The authoritative hierarchy is sample-centric:
 ```text
 hd_gene_prediction/
 ├── pipeline_manifest.json
-├── manifests/{01_miniprot,02_candidates,03_hints,04_prediction}.json
+├── manifests/{01_miniprot,02_candidates,03_hints,04_prediction,05_rename_and_save}.json
+├── logs/<stage>/
 ├── summaries/
 ├── final/
 └── samples/<sample>/<locus>/<contig_key>/
@@ -127,14 +121,17 @@ results are rejected during resume. There is one manifest per contig and no
 stage-level `records/` or `status/` tree. Detailed evidence stays beside its
 contig while final cross-sample reports live under `summaries/` and `final/`.
 Candidate/neighborhood windows are never extracted: AUGUSTUS receives the
-complete original record. Stage 03 publishes candidate metadata independently
-of optional evidence hints. Stage 04 reads that metadata, generates AUGUSTUS
-alternatives, applies strand/overlap/ORF eligibility, ranks evidence metrics
-within each candidate, and selects at most one transcript per candidate:
+complete original record. Stage 03 emits only protein-supported `CDSpart`,
+optional exact `intron`, and optional strictly checked `start` features. Stage
+04 runs AUGUSTUS once per record (`strand: both` is one invocation), validates
+every candidate-overlapping transcript independently with the two full-length
+HD HMMs, and uses class-specific HMMs only as QC:
 
 ```text
-miniprot -> candidate metadata -> optional hints -> AUGUSTUS alternatives
-         -> candidate eligibility -> evidence-aware ranking -> one protein/candidate
+PI repeat annotations -> Stage 00 soft-masked copies
+Miniprot array -> collector -> candidates -> CDSpart + intron [+ start]
+         -> AUGUSTUS array -> collector -> locus plots
+         -> full-length HD1/HD2 assignment -> class-specific QC -> final proteins
 ```
 
 Stage 01 can recursively delete the complete generated contig root after
@@ -142,14 +139,34 @@ successful processing when no alignment passes the configured filters; error
 and incomplete roots are retained. This is a storage-only toggle, and no
 filtered combined FASTA is written. No-hit and rejected-only scaffolds remain
 in the higher-level audit but do not become Stage-02 work units whether cleanup
-is enabled or disabled. Stage 02 can reassign each selected neighborhood by unique
-Schizophyllum `Aa*` versus `Ab*` query counts; outgroups never vote. Stage 03
-separates missing coding sequence from a bounded exponential intron-uncertainty
-allowance and records every expansion term. Stage 04 writes hard failures to a
-rejection table and only eligible siblings to the candidate-relative ranking
-table. The former consolidation/instance reconstruction step is intentionally
-absent: biological assignment now occurs at the selected-neighborhood stage,
-and distinct valid neighborhoods remain distinct predictions.
+is enabled or disabled. Stage 02 can reassign each selected neighborhood by
+unique Schizophyllum `Aa*` versus `Ab*` query counts; outgroups never vote. Stage 03
+keeps the selected Miniprot structures auditable without custom priority bins.
+Stage 04 assigns `HD1`, `HD2`, or `HD_unk` only after each full-length HMM has
+passed its own threshold; exact valid-score ties remain unresolved. Auxiliary
+N-terminal/homeodomain evidence yields `PASS`, `PASS_WITH_WARNINGS`, or
+`UNRESOLVED` and never recreates a weighted selector. Each neighborhood also
+receives an AUGUSTUS-versus-Miniprot PNG under
+`data/hd_gene_prediction/qc/04_prediction/augustus_diagnostics/<sample>/`
+before cohort QC starts. Repeat masking
+reuses PI annotations without writing to their directory. Primary HD assignment
+can compare full-sequence bit scores or E-values. Submit stages explicitly;
+only compute arrays and their collectors have automatic dependencies. See
+`scripts/hd_gene_prediction/README.md` for the exact commands and revised HMM matrix.
+Miniprot and AUGUSTUS batching is controlled in their existing stage YAMLs by
+`array.work_units_per_task`, `array.max_concurrent_tasks`, and
+`array.workers_per_task`.
+
+### Optional NCBI reference expansion
+
+An independent, three-stage workflow can build conservative Aa and Ab Miniprot
+library additions from taxon-limited NCBI `nr` BLASTP hits. Stage 01 retrieves
+hits and immediately creates row-based query/score/identity/coverage plots;
+Stage 02 performs cleanup, exact deduplication and HMM validation; Stage 03
+performs separate Aa/Ab MMseqs clustering, cross-locus review and export. Each
+stage has its own YAML, manifest, output directory, and directly submitted
+BioHPC sbatch wrapper. Its commands and storage policy are documented in
+[`scripts/hd_reference_expansion/README.md`](scripts/hd_reference_expansion/README.md).
 
 ## Preliminary mating-type FASTA renaming
 

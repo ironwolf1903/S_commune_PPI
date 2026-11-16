@@ -1,0 +1,26 @@
+stage: 01_preprocessing
+settings:
+  # Strict PeSTo/pLDDT candidates are ranked by PeSTo probability, then pLDDT,
+  # and only the first max_active_residues become HADDOCK active residues.
+  active_probability: 0.80
+  active_plddt: 65.0
+  min_active: 1
+  max_active_residues: 15
+
+  # Surface-exposed pre-HD residues near any selected active residue become passive.
+  passive_neighbor_enabled: true
+  passive_probability: 0.0
+  passive_plddt: 50.0
+  passive_radius_angstrom: 6.5
+  passive_min_relative_accessibility: 0.40
+
+  # Strict active candidates displaced by the cap may still become passive even
+  # when outside the neighbor radius, provided DSSP accessibility is sufficient.
+  overflow_passive_enabled: true
+  overflow_min_relative_accessibility: 0.40
+
+  plddt_consistency_tolerance: 0.10
+  air_distance: 2.0
+  air_lower: 2.0
+  air_upper: 0.0
+slurm: {cpus: 2, memory: 4G, time: '00:30:00'}

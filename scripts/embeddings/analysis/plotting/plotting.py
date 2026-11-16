@@ -15,14 +15,15 @@ from __future__ import annotations
 
 import argparse
 import logging
-from dataclasses import dataclass
+import shutil
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
 
-from scripts.embeddings.analysis.analysis_common import (
+from scripts.embeddings.analysis.shared.common import (
     AnalysisData,
     ConfigError,
     InputDataset,
@@ -74,6 +75,10 @@ class PlottingConfig:
     formats: tuple[str, ...]
     overwrite: bool
     config_path: Path
+    reference_labels: dict[str, Any] = field(
+        default_factory=lambda: {"enabled": False, "font_size": 7.0, "max_characters": 8}
+    )
+    point_outlines: bool = True
 
 
 def _validate_formats(raw: Any) -> tuple[str, ...]:
@@ -90,9 +95,7 @@ def _validate_baseline(raw: Any) -> dict[str, Any] | None:
     if raw is None:
         return None
     config = mapping(raw, "baseline")
-    strict_keys(config, {"method", "repeats", "seed", "noise_policy"}, "baseline")
-    if config.get("method") != "permute_labels":
-        raise ConfigError("baseline.method must be permute_labels")
+    strict_keys(config, {"repeats", "seed", "noise_policy"}, "baseline")
     seed = positive_int(config.get("seed", 42), "baseline.seed", 0)
     noise_policy = config.get("noise_policy", "exclude")
     if noise_policy not in {"exclude", "as_cluster"}:
@@ -105,6 +108,25 @@ def _validate_baseline(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def _validate_reference_labels(raw: Any) -> dict[str, Any]:
+    config = mapping(raw or {}, "reference_labels")
+    strict_keys(config, {"enabled", "font_size", "max_characters"}, "reference_labels")
+    enabled = config.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ConfigError("reference_labels.enabled must be boolean")
+    font_size = config.get("font_size", 7.0)
+    if isinstance(font_size, bool) or not isinstance(font_size, (int, float)) or font_size <= 0:
+        raise ConfigError("reference_labels.font_size must be positive")
+    return {
+        "enabled": enabled,
+        "font_size": float(font_size),
+        "max_characters": positive_int(
+            config.get("max_characters", 8), "reference_labels.max_characters",
+        ),
+    }
+
+
+
 def load_config(path: Path) -> PlottingConfig:
     """Load and strictly validate all named visualization projections."""
     config_path, root = load_yaml(path)
@@ -113,6 +135,7 @@ def load_config(path: Path) -> PlottingConfig:
         {
             "inputs", "inputs_file", "output_dir", "plot_reductions",
             "clustering_results", "baseline", "formats", "overwrite",
+            "reference_labels", "point_outlines",
         },
         "config",
     )
@@ -143,11 +166,15 @@ def load_config(path: Path) -> PlottingConfig:
     overwrite = root.get("overwrite", False)
     if not isinstance(overwrite, bool):
         raise ConfigError("overwrite must be boolean")
+    if not isinstance(root.get("point_outlines", True), bool):
+        raise ConfigError("point_outlines must be boolean")
     return PlottingConfig(
         datasets, output_dir, tuple(runs), tuple(clustering_results),
         _validate_baseline(root.get("baseline")),
-        _validate_formats(root.get("formats", ["png", "pdf"])),
+        _validate_formats(root.get("formats", ["png"])),
         overwrite, config_path,
+        _validate_reference_labels(root.get("reference_labels")),
+        root.get("point_outlines", True),
     )
 
 
@@ -186,11 +213,39 @@ def display_cluster_labels(assignments: pd.DataFrame) -> np.ndarray:
 
 
 def _category_colors(categories: Sequence[str]) -> dict[str, Any]:
-    import matplotlib.pyplot as plt
-    unique = sorted(set(str(item) for item in categories))
-    palette = "tab20" if len(unique) <= 20 else "gist_ncar"
-    colormap = plt.get_cmap(palette, max(len(unique), 1))
-    return {name: colormap(index) for index, name in enumerate(unique)}
+    """Deterministic farthest-point colours in OKLab; reserve grey for noise.
+
+    Unlike sampling tab20/gist_ncar, adjacent labels do not receive near-identical
+    light/dark variants. The prefix is stable when additional clusters appear.
+    """
+    import re
+    from matplotlib.colors import hsv_to_rgb, to_rgb, to_rgba
+    unique = sorted(set(map(str, categories)),
+                    key=lambda x: (int(re.search(r"\d+", x).group()) if re.search(r"\d+", x) else -1, x))
+    fixed = {"Aa HD1": "#0072B2", "Aa HD2": "#CC79A7", "Ab HD1": "#009E73", "Ab HD2": "#D55E00",
+             "Noise": "#303030", "noise": "#303030", "OUTGROUP": "#777777", "unassigned": "#777777"}
+    names = [x for x in unique if x not in fixed]
+    hsv = np.array([(h, s, v) for h in np.arange(0, 1, 1 / 180)
+                    for s in (.55, .75, .95) for v in (.60, .78, .95)])
+    candidates = hsv_to_rgb(hsv)
+    def oklab(rgb):
+        linear = np.where(rgb <= .04045, rgb / 12.92, ((rgb + .055) / 1.055) ** 2.4)
+        lms = linear @ np.array([[.41222147, .21190350, .08830246],
+                                 [.53633254, .68069955, .28171884],
+                                 [.05144599, .10739696, .62997870]])
+        return np.cbrt(lms) @ np.array([[.21045426, 1.97799850, .02590404],
+                                       [.79361779, -2.42859221, .78277177],
+                                       [-.00407205, .45059371, -.80867577]])
+    perceptual = oklab(candidates)
+    anchors = oklab(np.array([to_rgb(x) for x in ("white", "black", "#303030")]))
+    separation = np.min(((perceptual[:, None] - anchors) ** 2).sum(axis=2), axis=1)
+    result = {name: to_rgba(fixed[name]) for name in unique if name in fixed}
+    for name in names:
+        index = int(np.argmax(separation))
+        result[name] = (*candidates[index], 1.)
+        separation = np.minimum(separation, ((perceptual - perceptual[index]) ** 2).sum(axis=1))
+        separation[index] = -1
+    return result
 
 
 def add_text(axis: Any, coordinates: Sequence[float], text: str, **kwargs: Any) -> Any:
@@ -209,7 +264,10 @@ def add_text(axis: Any, coordinates: Sequence[float], text: str, **kwargs: Any) 
 
 def render_projection(coordinates: np.ndarray, categories: Sequence[str],
                       roles: Sequence[str], stem: Path, formats: Sequence[str],
-                      title: str, axis_prefix: str, certainty: np.ndarray | None = None) -> None:
+                      title: str, axis_prefix: str, certainty: np.ndarray | None = None,
+                      point_labels: Sequence[str] | None = None,
+                      label_style: Mapping[str, Any] | None = None,
+                      point_outlines: bool = True) -> None:
     """Render deterministic 2D/3D categorical views with marked outgroups."""
     import matplotlib
     matplotlib.use("Agg")
@@ -232,7 +290,7 @@ def render_projection(coordinates: np.ndarray, categories: Sequence[str],
                     if role == "target" or category.startswith("Outgroup") or category == "OUTGROUP"
                     else f"{category} (outgroup)"
                 ),
-                "marker": marker, "edgecolors": "black" if role == "outgroup" else "none",
+                "marker": marker, "edgecolors": "black" if point_outlines else "none",
                 "linewidths": 0.5, "s": 54 if role == "outgroup" else 36,
             }
             if certainty is None:
@@ -250,6 +308,26 @@ def render_projection(coordinates: np.ndarray, categories: Sequence[str],
                 )
             else:
                 axis.scatter(coordinates[mask, 0], coordinates[mask, 1], **kwargs)
+    if point_labels is not None:
+        annotation_style = label_style or {}
+        font_size = float(annotation_style.get("font_size", 7.0))
+        for index, raw_label in enumerate(point_labels):
+            label = str(raw_label)
+            if not label:
+                continue
+            if coordinates.shape[1] == 3:
+                add_text(
+                    axis, coordinates[index], label, fontsize=font_size, color="#202020",
+                    ha="left", va="bottom", zorder=5,
+                )
+            else:
+                offset = (3 + (index % 3) * 2, 3 + ((index // 3) % 3) * 2)
+                axis.annotate(
+                    label, coordinates[index, :2], xytext=offset,
+                    textcoords="offset points", fontsize=font_size, color="#202020",
+                    ha="left", va="bottom", zorder=5,
+                    bbox={"boxstyle": "round,pad=0.12", "fc": "white", "ec": "none", "alpha": 0.55},
+                )
     axis.set_xlabel(f"{axis_prefix} 1")
     axis.set_ylabel(f"{axis_prefix} 2")
     if coordinates.shape[1] == 3:
@@ -347,6 +425,8 @@ def _prepare_projection_directory(config: PlottingConfig, name: str) -> Path:
     directory = config.output_dir / name
     if directory.exists() and any(directory.iterdir()) and not config.overwrite:
         raise FileExistsError(f"Plot output exists: {directory}; set overwrite: true")
+    if directory.exists() and config.overwrite:
+        shutil.rmtree(directory)
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 
@@ -360,10 +440,16 @@ def run_one(data: AnalysisData, config: PlottingConfig, run: PlotRun,
     method_label = run.reduction["method"].upper()
     roles = data.metadata["role"].to_numpy()
     biological = data.metadata["biological_class"].astype(str).to_numpy()
+    reference_labels = np.repeat("", len(data.metadata)).astype(object)
+    if config.reference_labels["enabled"] and "reference_label" in data.metadata:
+        reference_labels = data.metadata["reference_label"].astype(str).str.slice(
+            0, config.reference_labels["max_characters"],
+        ).to_numpy()
     render_projection(
         reduced.coordinates, biological, roles,
         directory / "biological_labels", config.formats,
         f"{run.name}: biological classes", method_label,
+        point_labels=reference_labels, label_style=config.reference_labels, point_outlines=config.point_outlines,
     )
 
     shuffled_for_plot: np.ndarray | None = None
@@ -377,6 +463,7 @@ def run_one(data: AnalysisData, config: PlottingConfig, run: PlotRun,
             reduced.coordinates, shuffled_for_plot, roles,
             directory / "shuffled_labels", config.formats,
             f"{run.name}: representative target-label permutation", method_label,
+            point_labels=reference_labels, label_style=config.reference_labels, point_outlines=config.point_outlines,
         )
 
     for cluster_name, assignments in assignments_by_run.items():
@@ -385,6 +472,7 @@ def run_one(data: AnalysisData, config: PlottingConfig, run: PlotRun,
             reduced.coordinates, display, roles,
             directory / f"clusters_{cluster_name}", config.formats,
             f"{run.name}: {cluster_name} assignments", method_label,
+            point_labels=reference_labels, label_style=config.reference_labels, point_outlines=config.point_outlines,
         )
         certainty = _certainty_values(assignments)
         if certainty is not None:
@@ -392,7 +480,8 @@ def run_one(data: AnalysisData, config: PlottingConfig, run: PlotRun,
                 reduced.coordinates, display, roles,
                 directory / f"clusters_{cluster_name}_certainty", config.formats,
                 f"{run.name}: {cluster_name} membership certainty", method_label,
-                certainty=certainty,
+                certainty=certainty, point_labels=reference_labels,
+                label_style=config.reference_labels, point_outlines=config.point_outlines,
             )
         if config.baseline is not None:
             baseline_frames.append(
@@ -420,6 +509,8 @@ def run_one(data: AnalysisData, config: PlottingConfig, run: PlotRun,
         "clustering_results": {
             item.name: str(item.run_dir) for item in config.clustering_results
         },
+        "reference_labels": config.reference_labels,
+        "point_outlines": config.point_outlines,
         "baseline": (
             {
                 **config.baseline,
@@ -459,7 +550,9 @@ def parse_cli(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
-        run(load_config(parse_cli(argv).config))
+        from scripts.embeddings.analysis.shared.config import load_config as load_unified
+        from scripts.embeddings.analysis.orchestration.pipeline import run as run_unified
+        run_unified(load_unified(parse_cli(argv).config), stage="plot")
     except Exception:
         LOGGER.exception("Embedding plotting failed")
         return 1

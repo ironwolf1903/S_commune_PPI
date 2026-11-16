@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import logging
 import re
+import shutil
 import sys
 from collections import Counter, defaultdict
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
@@ -31,6 +33,8 @@ SUMMARY_COLUMNS = [
     "number_of_hd_candidates",
     "selected_hmm",
     "selected_hmm_source",
+    "selected_profile_ali_from",
+    "selected_profile_ali_to",
     "selected_hd_start",
     "selected_hd_end",
     "selected_hd_length",
@@ -38,6 +42,7 @@ SUMMARY_COLUMNS = [
     "selected_hmm_model_length",
     "selected_hmm_alignment_start",
     "selected_hmm_alignment_end",
+    "selected_hmm_fragment_count",
     "selected_hmm_coverage",
     "selected_domain_ievalue",
     "selected_domain_bitscore",
@@ -71,7 +76,9 @@ SUMMARY_COLUMNS = [
     "n_terminal_disorder_fraction",
     "hd_region_disorder_fraction",
     "c_terminal_disorder_fraction",
-    # AF3 clipping
+    # Construct clipping
+    "clipping_mode",
+    "post_hd_residues",
     "clip_position",
     "clipped_length",
     "removed_length",
@@ -145,6 +152,7 @@ CANDIDATE_COLUMNS = [
     "selected_hd_start",
     "selected_hd_end",
     "selected_hd_length",
+    "selected_hmm_fragment_count",
     "selected_hmm_coverage",
     "selected_domain_ievalue",
     "selected_domain_bitscore",
@@ -175,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m scripts.hd_annotation",
-        description="Annotate fungal HD proteins and build HD-anchored AlphaFold 3 constructs.",
+        description="Annotate fungal HD proteins and build configurable HD-anchored constructs.",
     )
     parser.add_argument("--version", action="store_true", help="Print package version and exit.")
     subparsers = parser.add_subparsers(dest="command")
@@ -210,7 +218,7 @@ def run_command(args: argparse.Namespace) -> int:
 def _run_pipeline(config_path: Path, plot_override: bool | None = None) -> int:
     import pandas as pd
 
-    from .clipping import choose_af3_construct
+    from .clipping import choose_construct
     from .cnls_mapper import disabled_columns as disabled_cnls_columns
     from .cnls_mapper import no_hit_columns as no_hit_cnls_columns
     from .cnls_mapper import run_cnls_mapper
@@ -247,6 +255,9 @@ def _run_pipeline(config_path: Path, plot_override: bool | None = None) -> int:
     _validate_input_files(config)
 
     outdir = config.output.outdir
+    archived = _prepare_output_directory(config)
+    if archived is not None:
+        LOGGER.info("Archived previous output: %s", archived)
     summary_dir = outdir / "summary"
     fasta_dir = outdir / "fasta"
     intermediate_dir = outdir / "intermediate"
@@ -281,6 +292,8 @@ def _run_pipeline(config_path: Path, plot_override: bool | None = None) -> int:
         candidates = cluster_hd_candidates(
             hits,
             overlap_fraction=config.hd_candidates.overlap_fraction,
+            fragment_max_sequence_gap=config.hd_candidates.fragment_max_sequence_gap,
+            fragment_max_sequence_overlap=config.hd_candidates.fragment_max_sequence_overlap,
         )
         candidates_by_key[key] = candidates
         selected = select_best_candidate(candidates)
@@ -342,11 +355,14 @@ def _run_pipeline(config_path: Path, plot_override: bool | None = None) -> int:
             row.update(disabled_mobidb_columns())
 
         disorder_regions = mobidb_prediction.disorder_regions if mobidb_prediction is not None else ()
-        decision = choose_af3_construct(
+        decision = choose_construct(
             record.length,
             _optional_int(row.get("selected_hd_start")),
             _optional_int(row.get("selected_hd_end")),
             disorder_regions,
+            mode=config.clipping.mode,
+            post_hd_residues=config.clipping.post_hd_residues,
+            selected_hd_envelope_start=_optional_int(row.get("selected_env_from")),
         )
         row.update(decision.to_columns())
 
@@ -410,17 +426,34 @@ def _run_pipeline(config_path: Path, plot_override: bool | None = None) -> int:
     _write_tsv(qc_df, summary_dir / "qc_warnings.tsv")
     _log_qc_counts(warnings)
 
-    LOGGER.info("Writing AlphaFold 3 construct and QC FASTAs")
+    LOGGER.info(
+        "Writing %s construct and QC FASTAs (post-HD margin: %s aa)",
+        config.clipping.mode,
+        config.clipping.post_hd_residues,
+    )
     primary_df = summary_df[summary_df["has_homeodomain"].fillna(False)].copy()
     no_hd_df = summary_df[~summary_df["has_homeodomain"].fillna(False)].copy()
     clipping_qc_df = summary_df[
         summary_df["clipping_reason"] == "disorder_overlaps_hd_retain_through_hd"
     ].copy()
-    write_clipped_records_from_rows(
-        primary_df.to_dict("records"),
-        record_lookup,
-        fasta_dir / "af3_structured_regions.fasta",
-    )
+    primary_rows = primary_df.to_dict("records")
+    write_clipped_records_from_rows(primary_rows, record_lookup, fasta_dir / "selected_constructs.fasta")
+    for input_config in config.inputs:
+        input_rows = [
+            row for row in primary_rows
+            if str(row.get("input_name", "")) == input_config.name
+        ]
+        write_clipped_records_from_rows(
+            input_rows,
+            record_lookup,
+            fasta_dir / f"selected_constructs.{input_config.name}.fasta",
+        )
+    mode_filename = {
+        "alphafold_disorder": "af3_structured_regions.fasta",
+        "homeodomain_end": "nterm_through_homeodomain.fasta",
+        "pre_homeodomain": "nterm_before_homeodomain.fasta",
+    }[config.clipping.mode]
+    write_clipped_records_from_rows(primary_rows, record_lookup, fasta_dir / mode_filename)
     write_records_from_rows(no_hd_df.to_dict("records"), record_lookup, fasta_dir / "proteins_without_hd.fasta")
     write_clipped_records_from_rows(
         clipping_qc_df.to_dict("records"),
@@ -443,6 +476,47 @@ def _run_pipeline(config_path: Path, plot_override: bool | None = None) -> int:
 
     LOGGER.info("Pipeline complete: %s", outdir)
     return 0
+
+
+def _prepare_output_directory(config) -> Path | None:
+    """Archive non-archive result children inside ``outdir/archive``."""
+
+    outdir = config.output.outdir.resolve()
+    if outdir.parent == outdir:
+        raise RuntimeError(f"Refusing to use a filesystem root as output: {outdir}")
+    protected = [config.config_path, *(item.fasta for item in config.inputs), *(item.hmm for item in config.hmms)]
+    for path in protected:
+        resolved = path.resolve()
+        if resolved == outdir or outdir in resolved.parents:
+            raise RuntimeError(f"Output directory contains a required input and cannot be archived safely: {resolved}")
+    archive_root = outdir / "archive"
+    contents = (
+        [path for path in outdir.iterdir() if path != archive_root]
+        if outdir.exists()
+        else []
+    )
+    if not contents:
+        return None
+    if config.execution.existing_output == "reuse":
+        LOGGER.info("Reusing existing output directory and completed intermediates: %s", outdir)
+        return None
+    if config.execution.existing_output == "error":
+        raise RuntimeError(
+            f"Output directory is not empty: {outdir}. Set `execution.existing_output` to `archive` "
+            "to preserve it or `reuse` to resume from completed intermediates."
+        )
+
+    archive_root.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    destination = archive_root / f"{outdir.name}_{stamp}"
+    suffix = 1
+    while destination.exists():
+        destination = archive_root / f"{outdir.name}_{stamp}_{suffix:02d}"
+        suffix += 1
+    destination.mkdir()
+    for path in contents:
+        shutil.move(str(path), str(destination / path.name))
+    return destination
 
 
 def _run_routed_hmmer(config, protein_records, header_by_key, hmmer_dir: Path, write_fasta):
@@ -495,6 +569,8 @@ def _base_row(record, annotation, raw_hit_count: int, candidate_count: int) -> d
         "number_of_hd_candidates": candidate_count,
         "selected_hmm": "",
         "selected_hmm_source": "",
+        "selected_profile_ali_from": None,
+        "selected_profile_ali_to": None,
         "selected_hd_start": None,
         "selected_hd_end": None,
         "selected_hd_length": None,
@@ -502,6 +578,7 @@ def _base_row(record, annotation, raw_hit_count: int, candidate_count: int) -> d
         "selected_hmm_model_length": None,
         "selected_hmm_alignment_start": None,
         "selected_hmm_alignment_end": None,
+        "selected_hmm_fragment_count": 0,
         "selected_hmm_coverage": None,
         "selected_domain_ievalue": None,
         "selected_domain_bitscore": None,
@@ -524,31 +601,44 @@ def _selected_candidate_columns(
     header_hd_type: str = "",
 ) -> dict[str, object]:
     hit = candidate.representative_hit
+    fragments = candidate.representative_fragments
     profile = profile_by_id[hit.domain_id]
     expected = {str(value).upper() for value in profile.expected_hd_types}
     header_type = str(header_hd_type).upper()
+    selected_start = candidate.support_union_start
+    selected_end = candidate.support_union_end
+    profile_ali_from = min(fragment.ali_from for fragment in fragments)
+    profile_ali_to = max(fragment.ali_to for fragment in fragments)
+    # The selected envelope must belong to the selected (representative) HMM.
+    # A weaker supporting profile can have a much broader, uncertain envelope;
+    # using it here moved pre-HD clipping well upstream of the selected domain.
+    env_from = min(fragment.env_from for fragment in fragments)
+    env_to = max(fragment.env_to for fragment in fragments)
     return {
         "selected_hmm": hit.domain_id,
         "selected_hmm_source": hit.hmm_source,
-        "selected_hd_start": hit.ali_from,
-        "selected_hd_end": hit.ali_to,
-        "selected_hd_length": hit.ali_length,
-        "selected_alignment_length": hit.ali_length,
+        "selected_profile_ali_from": profile_ali_from,
+        "selected_profile_ali_to": profile_ali_to,
+        "selected_hd_start": selected_start,
+        "selected_hd_end": selected_end,
+        "selected_hd_length": selected_end - selected_start + 1,
+        "selected_alignment_length": selected_end - selected_start + 1,
         "selected_hmm_model_length": hit.hmm_model_length,
-        "selected_hmm_alignment_start": hit.hmm_from,
-        "selected_hmm_alignment_end": hit.hmm_to,
-        "selected_hmm_coverage": hit.hmm_coverage,
+        "selected_hmm_alignment_start": min(fragment.hmm_from for fragment in fragments),
+        "selected_hmm_alignment_end": max(fragment.hmm_to for fragment in fragments),
+        "selected_hmm_fragment_count": candidate.selected_hmm_fragment_count,
+        "selected_hmm_coverage": candidate.selected_hmm_coverage,
         "selected_domain_ievalue": hit.domain_ievalue,
         "selected_domain_bitscore": hit.domain_bitscore,
         "supporting_hmms": ";".join(candidate.supporting_hmms),
         "number_of_supporting_hmms": candidate.number_of_supporting_hmms,
-        "selected_env_from": hit.env_from,
-        "selected_env_to": hit.env_to,
-        "selected_env_length": hit.env_length,
-        "selected_env_minus_ali": hit.env_minus_ali,
+        "selected_env_from": env_from,
+        "selected_env_to": env_to,
+        "selected_env_length": env_to - env_from + 1,
+        "selected_env_minus_ali": (env_to - env_from + 1) - (profile_ali_to - profile_ali_from + 1),
         "hmm_header_type_disagreement": bool(expected and header_type and header_type not in expected),
-        "n_terminal_length_before_hd": hit.ali_from - 1,
-        "c_terminal_length_after_hd": protein_length - hit.ali_to,
+        "n_terminal_length_before_hd": selected_start - 1,
+        "c_terminal_length_after_hd": protein_length - selected_end,
     }
 
 
@@ -649,14 +739,15 @@ def _log_hmm_configuration(config) -> None:
 
 
 def _resolved_hmm_configuration_rows(config) -> list[dict[str, object]]:
-    from .hmmer import describe_post_filter
+    from .hmmer import describe_post_filter, read_hmm_metadata
 
     groups_by_hmm: dict[str, list[str]] = {profile.id: [] for profile in config.hmms}
     for group, ids in config.hmm_routing.items():
         for hmm_id in ids:
             groups_by_hmm[hmm_id].append(group)
-    return [
-        {
+    rows: list[dict[str, object]] = []
+    for profile in config.hmms:
+        row = {
             "hmm_id": profile.id,
             "profile": str(profile.hmm),
             "source": profile.source,
@@ -669,8 +760,9 @@ def _resolved_hmm_configuration_rows(config) -> list[dict[str, object]]:
             "post_filter_value": profile.post_filter.value,
             "post_filter_description": describe_post_filter(profile.post_filter),
         }
-        for profile in config.hmms
-    ]
+        row.update(read_hmm_metadata(profile.hmm))
+        rows.append(row)
+    return rows
 
 
 def _ordered_frame(pd, frame, columns: list[str]):

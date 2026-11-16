@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +26,9 @@ from Bio.PDB.Polypeptide import is_aa
 STRUCTURE_ANNOTATION_DIR = Path(__file__).resolve().parents[1]
 if str(STRUCTURE_ANNOTATION_DIR) not in sys.path:
     sys.path.insert(0, str(STRUCTURE_ANNOTATION_DIR))
+DSSP_DIR = Path(__file__).resolve().parent
+if str(DSSP_DIR) not in sys.path:
+    sys.path.insert(0, str(DSSP_DIR))
 
 from common import (  # noqa: E402
     StructureAnnotationError,
@@ -31,7 +36,12 @@ from common import (  # noqa: E402
     get_config_value,
     load_config,
     render_tsv,
+    setup_logging,
+    sha256,
+    verify_receipt,
+    write_receipt,
 )
+import conversion  # noqa: E402
 
 
 LOGGER = logging.getLogger("dssp_annotation")
@@ -179,17 +189,14 @@ def load_residue_mapping(
     mapping_path = Path(path)
     if not mapping_path.is_file() or mapping_path.stat().st_size <= 0:
         raise DSSPError(
-            "PDB residue mapping is absent; run PDB conversion first: "
-            f"{mapping_path}"
+            f"PDB residue mapping is absent; run PDB conversion first: {mapping_path}"
         )
     with mapping_path.open(encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
         fields = frozenset(reader.fieldnames or ())
         missing = sorted(REQUIRED_MAPPING_COLUMNS - fields)
         if missing:
-            raise DSSPError(
-                f"PDB residue mapping lacks columns: {', '.join(missing)}"
-            )
+            raise DSSPError(f"PDB residue mapping lacks columns: {', '.join(missing)}")
         result: dict[tuple[str, str, int, str], dict[str, str]] = {}
         for line_number, row in enumerate(reader, start=2):
             try:
@@ -243,8 +250,7 @@ def parse_and_map_dssp(
         mapped = residue_mapping.get(mapping_key)
         if mapped is None:
             raise DSSPError(
-                "DSSP residue is absent from pdb_residue_mapping.tsv: "
-                f"{mapping_key}"
+                f"DSSP residue is absent from pdb_residue_mapping.tsv: {mapping_key}"
             )
         values = dssp_dictionary[(chain_id, residue_id)]
         amino_acid, dssp_code, accessibility, phi, psi = values[:5]
@@ -257,9 +263,7 @@ def parse_and_map_dssp(
                 "sequence_index": int(mapped["sequence_index"]),
                 "amino_acid": amino_acid,
                 "dssp_code": dssp_code,
-                "secondary_structure_class": simplified_secondary_structure(
-                    dssp_code
-                ),
+                "secondary_structure_class": simplified_secondary_structure(dssp_code),
                 "absolute_accessibility": accessibility,
                 "relative_accessibility": _relative_accessibility(
                     amino_acid, accessibility
@@ -332,7 +336,9 @@ def _missing_note(
     missing = sorted(pdb_keys - dssp_keys)
     if not missing:
         return ""
-    preview = ",".join(f"{chain}:{number}{insertion}" for chain, number, insertion in missing[:10])
+    preview = ",".join(
+        f"{chain}:{number}{insertion}" for chain, number, insertion in missing[:10]
+    )
     if len(missing) > 10:
         preview += ",..."
     return f"missing_dssp_residues={len(missing)} ({preview})"
@@ -357,8 +363,20 @@ def annotate_one(
     normalized_tsv = Path(table_dir) / f"{structure_id}.dssp.tsv"
     pdb_keys = _pdb_protein_residue_keys(pdb_path)
 
+    receipt = normalized_tsv.with_suffix(".tsv.provenance.json")
+    signature = {
+        "input_pdb_sha256": sha256(pdb_path),
+        "mkdssp_version": list(version),
+        "mapping": sorted(
+            (str(k), dict(v))
+            for k, v in residue_mapping.items()
+            if k[0] == structure_id
+        ),
+        "normalizer_version": 2,
+    }
     if raw_output.exists() or normalized_tsv.exists():
         if not overwrite:
+            verify_receipt(receipt, signature, [raw_output, normalized_tsv])
             if (
                 not raw_output.is_file()
                 or raw_output.stat().st_size <= 0
@@ -409,7 +427,9 @@ def annotate_one(
     if not completed.stdout.strip():
         raise DSSPError(f"mkdssp produced empty output for {structure_id}")
     if completed.stderr.strip():
-        LOGGER.warning("mkdssp diagnostic for %s: %s", structure_id, completed.stderr.strip())
+        LOGGER.warning(
+            "mkdssp diagnostic for %s: %s", structure_id, completed.stderr.strip()
+        )
 
     raw_output.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_name = tempfile.mkstemp(
@@ -429,6 +449,9 @@ def annotate_one(
         temporary.unlink(missing_ok=True)
         raise
 
+    if sha256(pdb_path) != signature["input_pdb_sha256"]:
+        raise DSSPError(f"input PDB changed during DSSP: {pdb_path}")
+    write_receipt(receipt, signature, [raw_output, normalized_tsv])
     status = "overwritten" if existed_before else "annotated"
     return DSSPResult(
         manifest_row={
@@ -465,14 +488,25 @@ def _master_rows(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def _failure_row(pdb: Path, config: Mapping[str, Any], exc: Exception) -> dict[str, Any]:
+def _failure_row(
+    pdb: Path,
+    config: Mapping[str, Any],
+    exc: Exception,
+    *,
+    manifest_pdb_dir: Path | None = None,
+    manifest_raw_dir: Path | None = None,
+    manifest_table_dir: Path | None = None,
+) -> dict[str, Any]:
     structure_id = pdb.stem
     return {
         "structure_id": structure_id,
-        "input_pdb": str(pdb),
-        "raw_dssp_output": str(Path(config["paths"]["dssp_raw_dir"]) / f"{structure_id}.dssp"),
+        "input_pdb": str((manifest_pdb_dir / pdb.name) if manifest_pdb_dir else pdb),
+        "raw_dssp_output": str(
+            (manifest_raw_dir or Path(config["paths"]["dssp_raw_dir"]))
+            / f"{structure_id}.dssp"
+        ),
         "normalized_tsv": str(
-            Path(config["paths"]["dssp_table_dir"])
+            (manifest_table_dir or Path(config["paths"]["dssp_table_dir"]))
             / f"{structure_id}.dssp.tsv"
         ),
         "residue_count_input": "",
@@ -483,15 +517,25 @@ def _failure_row(pdb: Path, config: Mapping[str, Any], exc: Exception) -> dict[s
 
 
 def run_annotations(
-    config: Mapping[str, Any], *, runner: Runner = subprocess.run
+    config: Mapping[str, Any],
+    *,
+    runner: Runner = subprocess.run,
+    pdb_dir: str | Path | None = None,
+    residue_mapping_path: str | Path | None = None,
+    manifest_pdb_dir: str | Path | None = None,
+    manifest_raw_dir: str | Path | None = None,
+    manifest_table_dir: str | Path | None = None,
 ) -> dict[str, int]:
     """Annotate all standardized PDBs and write per-run aggregate audits."""
 
-    pdbs = discover_pdbs(config["paths"]["pdb_output_dir"])
-    mapping_path = (
-        Path(config["paths"]["pdb_manifest_dir"]) / "pdb_residue_mapping.tsv"
-    )
+    if pdb_dir is None or residue_mapping_path is None:
+        raise DSSPError("merged DSSP execution requires converted PDB and mapping paths")
+    pdbs = discover_pdbs(pdb_dir)
+    mapping_path = Path(residue_mapping_path)
     residue_mapping = load_residue_mapping(mapping_path)
+    published_pdb = Path(manifest_pdb_dir) if manifest_pdb_dir else None
+    published_raw = Path(manifest_raw_dir) if manifest_raw_dir else None
+    published_table = Path(manifest_table_dir) if manifest_table_dir else None
     executable = config["dssp"]["executable"]
     version_text, version = get_mkdssp_version(executable, runner=runner)
     LOGGER.info("DSSP executable=%s version=%s", executable, version_text)
@@ -515,8 +559,27 @@ def run_annotations(
         except Exception as exc:
             LOGGER.error("DSSP failed for %s: %s", pdb.stem, exc)
             failures.append(pdb.stem)
-            manifest_rows.append(_failure_row(pdb, config, exc))
+            manifest_rows.append(
+                _failure_row(
+                    pdb,
+                    config,
+                    exc,
+                    manifest_pdb_dir=published_pdb,
+                    manifest_raw_dir=published_raw,
+                    manifest_table_dir=published_table,
+                )
+            )
             continue
+        if published_pdb:
+            result.manifest_row["input_pdb"] = str(published_pdb / pdb.name)
+        if published_raw:
+            result.manifest_row["raw_dssp_output"] = str(
+                published_raw / f"{pdb.stem}.dssp"
+            )
+        if published_table:
+            result.manifest_row["normalized_tsv"] = str(
+                published_table / f"{pdb.stem}.dssp.tsv"
+            )
         manifest_rows.append(result.manifest_row)
         aggregate_rows.extend(_master_rows(result.rows))
         LOGGER.info("%s: %s", pdb.stem, result.manifest_row["status"])
@@ -551,11 +614,135 @@ def run_annotations(
     return summary
 
 
+def _publish_directories(
+    candidates: Sequence[tuple[Path, Path]], temporary_root: Path
+) -> None:
+    """Publish complete directories with rollback if any swap fails."""
+
+    backup_root = temporary_root / "previous_outputs"
+    backup_root.mkdir(parents=True, exist_ok=True)
+    completed: list[tuple[Path, Path | None]] = []
+    try:
+        for index, (candidate, destination) in enumerate(candidates):
+            if not candidate.is_dir():
+                raise DSSPError(f"candidate output directory is missing: {candidate}")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            backup = None
+            if destination.exists():
+                backup = backup_root / f"{index:02d}_{destination.name}"
+                destination.rename(backup)
+            try:
+                candidate.rename(destination)
+            except BaseException:
+                if backup is not None and backup.exists():
+                    backup.rename(destination)
+                raise
+            completed.append((destination, backup))
+    except BaseException:
+        for destination, backup in reversed(completed):
+            if destination.exists():
+                shutil.rmtree(destination)
+            if backup is not None and backup.exists():
+                backup.rename(destination)
+        raise
+
+
+def _relocate_dssp_receipts(raw_dir: Path, table_dir: Path) -> None:
+    """Rewrite output locations after transactional directory publication."""
+
+    for receipt in sorted(table_dir.glob("*.dssp.tsv.provenance.json")):
+        structure_id = receipt.name.removesuffix(".dssp.tsv.provenance.json")
+        try:
+            signature = json.loads(receipt.read_text())["signature"]
+        except (OSError, json.JSONDecodeError, KeyError) as exc:
+            raise DSSPError(f"invalid published DSSP receipt: {receipt}") from exc
+        write_receipt(
+            receipt,
+            signature,
+            [raw_dir / f"{structure_id}.dssp", table_dir / f"{structure_id}.dssp.tsv"],
+        )
+
+
+def run_pipeline(
+    config: Mapping[str, Any], *, runner: Runner = subprocess.run
+) -> dict[str, int]:
+    """Convert AF3 models, run DSSP, publish complete outputs, and clean tmp."""
+
+    temporary_root = Path(config["paths"]["temporary_dir"])
+    if temporary_root.exists():
+        shutil.rmtree(temporary_root)
+    temporary_structures = temporary_root / "structures"
+    conversion_manifest_dir = temporary_root / "conversion"
+    candidate_raw = temporary_root / "dssp" / "raw"
+    candidate_tables = temporary_root / "dssp" / "tables"
+    candidate_manifests = temporary_root / "dssp" / "manifests"
+    final_structures = Path(config["paths"]["structure_dir"])
+    final_raw = Path(config["paths"]["dssp_raw_dir"])
+    final_tables = Path(config["paths"]["dssp_table_dir"])
+    final_manifests = Path(config["paths"]["dssp_manifest_dir"])
+    try:
+        conversion_config = {
+            "inputs": {"af3_output_dirs": config["inputs"]["af3_output_dirs"]},
+            "paths": {
+                "pdb_output_dir": str(temporary_structures),
+                "pdb_manifest_dir": str(conversion_manifest_dir),
+            },
+            "conversion": config["conversion"],
+            "validation": config["validation"],
+        }
+        conversion_summary = conversion.run_conversion(conversion_config)
+        if conversion_summary["failed"]:
+            raise DSSPError("AF3-to-PDB conversion failed")
+        annotation_config = {
+            **config,
+            "paths": {
+                **config["paths"],
+                "dssp_raw_dir": str(candidate_raw),
+                "dssp_table_dir": str(candidate_tables),
+                "dssp_manifest_dir": str(candidate_manifests),
+            },
+        }
+        dssp_summary = run_annotations(
+            annotation_config,
+            runner=runner,
+            pdb_dir=temporary_structures,
+            residue_mapping_path=conversion_manifest_dir / "pdb_residue_mapping.tsv",
+            manifest_pdb_dir=final_structures,
+            manifest_raw_dir=final_raw,
+            manifest_table_dir=final_tables,
+        )
+        if dssp_summary["failed"]:
+            raise DSSPError("DSSP annotation failed")
+        for receipt in temporary_structures.glob("*.pdb.provenance.json"):
+            receipt.unlink()
+        _publish_directories(
+            [
+                (temporary_structures, final_structures),
+                (candidate_raw, final_raw),
+                (candidate_tables, final_tables),
+                (candidate_manifests, final_manifests),
+            ],
+            temporary_root,
+        )
+        _relocate_dssp_receipts(final_raw, final_tables)
+        return {
+            "discovered": conversion_summary["discovered"],
+            "converted": conversion_summary["converted"],
+            "conversion_skipped": conversion_summary["skipped"],
+            "annotated": dssp_summary["annotated"],
+            "dssp_skipped": dssp_summary["skipped"],
+            "failed": 0,
+        }
+    finally:
+        if temporary_root.exists():
+            shutil.rmtree(temporary_root)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run DSSP on standardized PDBs and normalize residue annotations."
     )
-    parser.add_argument("--config", required=True, help="shared structure YAML")
+    parser.add_argument("--config", required=True, help="DSSP YAML")
     parser.add_argument("--get-config", metavar="DOTTED_KEY")
     return parser
 
@@ -563,15 +750,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        config = load_config(args.config)
-        logging.basicConfig(
-            level=getattr(logging, config["logging"]["level"]),
-            format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-        )
+        config = load_config(args.config, stage="dssp")
+        setup_logging(config)
         if args.get_config:
             print(get_config_value(config, args.get_config))
             return 0
-        summary = run_annotations(config)
+        summary = run_pipeline(config)
+        LOGGER.info("merged DSSP pipeline summary=%s", summary)
     except (StructureAnnotationError, OSError, ValueError) as exc:
         LOGGER.error("%s", exc)
         return 1

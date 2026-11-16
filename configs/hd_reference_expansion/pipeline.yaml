@@ -1,0 +1,20 @@
+# Shared paths and run behavior for all three reference-expansion stages.
+# Paths are resolved relative to this configuration directory.
+inputs:
+  mat_Aa_references: ../../data/sequences/reference/Schizophyllum_commune/matAa/mat_Aa_reference.faa
+  mat_Ab_references: ../../data/sequences/reference/Schizophyllum_commune/matAb/mat_Ab_reference.faa
+
+output_root: ../../data/reference_expansion
+
+plots:
+  formats: [png]
+  dpi: 200
+
+execution:
+  # null uses SLURM_CPUS_PER_TASK and then the local CPU count.
+  total_cpus: null
+  resume: true
+  overwrite: true
+
+logging:
+  level: INFO

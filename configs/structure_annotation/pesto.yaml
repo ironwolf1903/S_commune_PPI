@@ -1,0 +1,34 @@
+stage: pesto
+inputs:
+  pdb_dir: ../../data/structure_annotation/dssp/structures
+  dssp_table: ../../data/structure_annotation/dssp/tables/dssp_all_residues.tsv
+  homeodomain_predictions_tsv: ../../data/hd_annotation/summary/homeodomain_predictions.tsv
+paths:
+  native_dir: ../../data/structure_annotation/pesto/native
+  table_dir: ../../data/structure_annotation/pesto/tables
+  manifest_dir: ../../data/structure_annotation/pesto/manifests
+  plot_dir: ../../data/structure_annotation/pesto/plots
+  alignment_dir: ../../data/structure_annotation/pesto/alignments
+pesto:
+  # Clone the upstream repository here, or point these paths to your installation.
+  repository: /dss/dsshome1/04/ra28fib/PeSTo
+  model_dir: /dss/dsshome1/04/ra28fib/PeSTo/model/save/i_v4_1_2021-09-07_11-21
+  checkpoint: /dss/dsshome1/04/ra28fib/PeSTo/model/save/i_v4_1_2021-09-07_11-21/model_ckpt.pt
+  device: cuda
+  threads: 4
+  overwrite: true
+plots:
+  enabled: true
+  formats: [png]
+  dpi: 180
+  mafft_executable: mafft
+  min_plddt: 50 #70
+  min_coverage: 0.2   # 0.5
+  deduplicate_sequences: true
+  # Pre-homeodomain summary and residue-alignment plots are always generated.
+  generate_full_prediction_plots: true
+validation:
+  fail_on_prediction_error: true
+logging:
+  level: INFO
+  log_file: ../../data/structure_annotation/logs/pesto.log

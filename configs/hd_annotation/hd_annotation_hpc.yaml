@@ -7,18 +7,20 @@ paths:
 # One or more protein FASTAs. `name` is written to result tables and separates
 # duplicate protein IDs from different inputs; `fasta` is a protein FASTA path.
 inputs:
+  - name: mat_Aa_pred
+    fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/predicted/Schizophyllum_commune/matAa/mat_Aa.curated.faa
   - name: mat_Aa_ref
-    fasta: data/sequences/reference/Schizophyllum_commune/matAa/mat_Aa_reference.faa
-#  - name: mat_Aa_pred
-#    fasta: data/sequences/predicted/Schizophyllum_commune/matAa/mat_Aa.renamed.faa
+    fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Schizophyllum_commune/matAa/mat_Aa_reference.faa
   - name: mat_Ab_ref
-    fasta: data/sequences/reference/Schizophyllum_commune/matAb/mat_Ab_reference.faa
-#  - name: mat_Ab_pred
-#    fasta: data/sequences/predicted/Schizophyllum_commune/matAb/mat_Ab.renamed.faa
+    fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/reference/Schizophyllum_commune/matAb/mat_Ab_reference.faa
+  - name: mat_Ab_pred
+    fasta: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/sequences/predicted/Schizophyllum_commune/matAb/mat_Ab.curated.faa
 # Authoritative HMM profile definitions. Threshold policy is per profile.
 hmms:
   pfam_homeodomain:
-    # HMM profile file.
+    # Official Pfam PF00046 profile (57 match states): the broad, approximately
+    # full-length homeodomain model. Pfam intentionally builds this canonical
+    # profile from its curated seed alignment.
     path: hmmer/hmms/component/Homeodomain/Homeodomain_PF00046.hmm
     # Human-readable model source retained in annotation/QC tables.
     source: PFAM
@@ -53,7 +55,10 @@ hmms:
       value: 1.0e-5
   
   kn_homeodomain:
-    # Custom/KN HMM profile file.
+    # Official Pfam PF05920 profile (40 match states): a narrower KN-like
+    # homeobox signature. It provides useful sensitivity for divergent Ab HDs,
+    # but is not interpreted alone as the complete physical domain boundary.
+    # Overlapping PF00046/SMART alignments extend the candidate alignment union.
     path: hmmer/hmms/component/Homeodomain/KN_Homeodomain_PF05920.hmm
     
     source: PFAM
@@ -88,6 +93,8 @@ hmms:
       value: 1.0e-5
   
   hox:
+    # Full-length 63-state SMART HOX alignment-derived profile, used alongside
+    # the two official Pfam profiles for divergent Ab proteins.
     path: hmmer/hmms/component/Homeodomain/SMART_HOX.hmm
   
     source: SMART
@@ -170,6 +177,26 @@ hd_candidates:
   # Minimum alignment overlap divided by the shorter alignment length needed
   # to cluster two profile hits (fraction from >0 to 1; default: 0.5).
   overlap_fraction: 0.5
+  # Join significant hits from the same HMM when their model coordinates are
+  # collinear pieces of one domain. This retains large-insertion fragments as
+  # one biological HD while tandem domains (which restart HMM coordinates)
+  # remain separate.
+  fragment_max_sequence_gap: 100
+  fragment_max_sequence_overlap: 20
+
+# N-terminal construct boundary. Switch `mode` without changing code:
+#   alphafold_disorder -> existing MobiDB-guided AlphaFold construct logic
+#   homeodomain_end    -> retain residues 1 through the inclusive HD end
+#   pre_homeodomain    -> retain only residues before the selected HD evidence
+clipping:
+  mode: pre_homeodomain
+  # Optional residues retained after the inclusive selected-HD end. Zero keeps
+  # the complete HMM-aligned homeodomain and adds no arbitrary flanking residue.
+  post_hd_residues: 0
+
+# Preserve a completed/partial output directory before beginning a new run.
+execution:
+  existing_output: archive
 
 mobidb_lite:
   # Run MobiDB-lite consensus disorder annotation (default: false).
@@ -177,7 +204,7 @@ mobidb_lite:
   # Executable name or absolute path.
   executable: mobidb_lite
   # Reuse a result newer than the combined FASTA (recommended: true).
-  reuse_existing: true
+  reuse_existing: false
   # Optional precomputed MobiDB-lite mobidb JSON-lines file; null runs locally.
   output_file: null
   # Worker threads; null/omitted uses SLURM_CPUS_PER_TASK, then 4 if not under Slurm.
@@ -188,7 +215,7 @@ mobidb_lite:
   # compartment summaries (residues; non-negative; default: 5).
   terminal_idr_tolerance: 5
   # Additional MobiDB-lite tokens. `--extra` retains component annotations;
-  # AF3 clipping still uses only prediction-disorder-mobidb_lite consensus.
+  # alphafold_disorder clipping uses only prediction-disorder-mobidb_lite consensus.
   extra_args: ["--extra"]
 
 deeploc:
@@ -201,7 +228,7 @@ deeploc:
   # Inference device understood by DeepLoc2; `cpu` is safe for this Slurm script.
   device: cuda
   # Reuse a newer table-only result (recommended: true).
-  reuse_existing: true
+  reuse_existing: false
   # Optional precomputed DeepLoc2 CSV/TSV; null runs DeepLoc2 locally.
   output_file: null
 
@@ -219,15 +246,21 @@ cnls_mapper:
   linker: "Entire region"
   # Delay between network requests (seconds; default: 8).
   request_delay_seconds: 2
+  # Independent HTTP requests are processed concurrently. The delay above is
+  # applied per worker between requests to keep the public service paced.
+  max_workers: 4
   # Per-request timeout (seconds; default: 60).
   timeout_seconds: 60
   # Retry count for transient request failures (positive integer; default: 3).
   max_retries: 3
   # Reuse deterministic cached HTML files (recommended: true).
-  reuse_existing: true
+  reuse_existing: false
   # Optional directory of CNLS_000001.html-style precomputed files; null permits
   # cached/network operation according to the settings above.
   precomputed_html_dir: null
+  # Verified HTTPS trust store. The cluster's system CA bundle cannot validate
+  # the cNLS Mapper chain; certifi succeeds without disabling TLS verification.
+  tls_ca_bundle: certifi
 
 output:
   # Result root. Relative values resolve under paths.content_root.
@@ -262,6 +295,9 @@ plots:
   colors:
     protein_line: "#444444"
     disorder_region: "#E15759"
+    # HMMER's probabilistic envelope is drawn behind the confident alignment.
+    # In pre_homeodomain mode, the construct ends one residue before its start.
+    homeodomain_envelope: "#9ECAE1"
     homeodomain: "#4C78A8"
     monopartite_nls: "#D55E00"
     bipartite_nls: "#CC79A7"
@@ -269,6 +305,7 @@ plots:
   # Independently hide/show supported row annotations when plotting is enabled.
   show:
     boundaries: true
+    homeodomain_envelope: true
     disorder_regions: true
     classical_nls_regions: true
     clip_position: true

@@ -1,0 +1,57 @@
+stage: 02_docking
+settings:
+  command: [haddock3]
+  # One 40-core allocation runs one pair with 40 HADDOCK workers.
+  pair_workers: 1
+  general: {mode: local, ncores: 40, max_cpus: true, clean: true, postprocess: false}
+  restraint_modules: [rigidbody, flexref, emref, mdref]
+  modules:
+    - name: topoaa
+      params: {autohis: true}
+    - name: rigidbody
+      params: {sampling: 1000, iniseed: 917, tolerance: 5, randremoval: true, npart: 2}
+    - name: seletop
+      params: {select: 200}
+    - name: flexref
+      params: {iniseed: 917, tolerance: 15, randremoval: true, npart: 2}
+    - name: emref
+      params: {iniseed: 917, tolerance: 15, randremoval: true, npart: 2}
+    - name: clustfcc
+      params: {clust_cutoff: 0.6, min_population: 10}
+    - name: caprieval
+      params:
+        sortby: score
+        sort_ascending: true
+        clt_threshold: 4
+        fnat: false
+        irmsd: false
+        lrmsd: false
+        ilrmsd: false
+        dockq: false
+        global_rmsd: false
+  scoring:
+    top_models: 50
+    contact_cutoff_angstrom: 5.0
+    air_violation_tolerance_angstrom: 0.5
+  affinity:
+    selection: top_models
+    top_n: 30
+    top_clusters: 3
+    models_per_cluster: 10
+    ncores: 4
+    params: {chains: [A, B], distance_cutoff: 5.5, accessibility_cutoff: 0.05, temperature: 25.0}
+  cleanup:
+    enabled: true
+    retain_top_models: 2
+    retain_compressed_logs: true
+    cleanup_failed_attempts: false
+  array:
+    enabled: true
+    pairs_per_task: 3
+    max_concurrent_tasks: 5
+    requeue_limit: 3
+slurm:
+  cpus: 40
+  memory: 64G
+  time: '2-00:00:00'
+  collector: {cpus: 1, memory: 4G, time: '01:00:00'}

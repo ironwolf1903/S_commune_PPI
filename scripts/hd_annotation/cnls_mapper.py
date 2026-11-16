@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import csv
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import math
 import re
+import ssl
 import time
 import uuid
 from dataclasses import dataclass
 from html import unescape
 from pathlib import Path
+from functools import lru_cache
 from textwrap import wrap
 from typing import Iterable
 from urllib.error import HTTPError, URLError
@@ -247,17 +250,20 @@ def run_cnls_mapper(
     errors: list[dict[str, object]] = []
     error_keys: set[tuple[str, str]] = set()
 
-    total = len(mapped_records)
-    for idx, mapped in enumerate(mapped_records, start=1):
+    fetch_results: dict[str, _FetchResult] = {}
+    invalid_ids: set[str] = set()
+    network_records: list[_MappedRecord] = []
+
+    for mapped in mapped_records:
         record = mapped.record
         html_path = html_dir / f"{mapped.cnls_id}.html"
         validation_error = _sequence_validation_error(record.sequence)
         if validation_error:
             errors.append(_error_row(mapped, "invalid_sequence", validation_error, 0, None, html_path))
             error_keys.add(_mapped_key(mapped))
+            invalid_ids.add(mapped.cnls_id)
             continue
 
-        fetched_from_server = False
         precomputed_path = (
             cnls_mapper.precomputed_html_dir / html_path.name
             if cnls_mapper.precomputed_html_dir is not None
@@ -265,17 +271,39 @@ def run_cnls_mapper(
         )
         if precomputed_path is not None and precomputed_path.exists():
             html_text = precomputed_path.read_text(encoding="utf-8", errors="replace")
-            fetch_result = _FetchResult(html=html_text, attempts=0)
+            fetch_results[mapped.cnls_id] = _FetchResult(html=html_text, attempts=0)
             LOGGER.info("Using precomputed cNLS Mapper HTML: %s", precomputed_path)
         elif cnls_mapper.reuse_existing and html_path.exists():
             html_text = html_path.read_text(encoding="utf-8", errors="replace")
-            fetch_result = _FetchResult(html=html_text, attempts=0)
+            fetch_results[mapped.cnls_id] = _FetchResult(html=html_text, attempts=0)
             LOGGER.info("Reusing cached cNLS Mapper HTML: %s", html_path)
         else:
-            fetch_result = _fetch_with_retries(mapped, cnls_mapper)
-            fetched_from_server = True
-            if fetch_result.html:
-                html_path.write_text(fetch_result.html, encoding="utf-8")
+            network_records.append(mapped)
+
+    if network_records:
+        workers = min(cnls_mapper.max_workers, len(network_records))
+        LOGGER.info(
+            "Submitting %s cNLS Mapper queries with %s worker(s)",
+            len(network_records),
+            workers,
+        )
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="cnls") as executor:
+            results = executor.map(
+                lambda mapped: _fetch_with_delay(mapped, cnls_mapper),
+                network_records,
+            )
+            for mapped, fetch_result in zip(network_records, results):
+                fetch_results[mapped.cnls_id] = fetch_result
+                html_path = html_dir / f"{mapped.cnls_id}.html"
+                if fetch_result.html:
+                    html_path.write_text(fetch_result.html, encoding="utf-8")
+
+    for mapped in mapped_records:
+        if mapped.cnls_id in invalid_ids:
+            continue
+        record = mapped.record
+        html_path = html_dir / f"{mapped.cnls_id}.html"
+        fetch_result = fetch_results[mapped.cnls_id]
 
         if fetch_result.error_message and not fetch_result.html:
             LOGGER.error(
@@ -327,9 +355,6 @@ def run_cnls_mapper(
                 )
                 error_keys.add(_mapped_key(mapped))
 
-        if fetched_from_server and idx < total and cnls_mapper.request_delay_seconds > 0:
-            time.sleep(cnls_mapper.request_delay_seconds)
-
     merged_hits = merge_overlapping_hits(raw_hits)
     _write_rows(summary_dir / "cnls_raw_predictions.tsv", RAW_COLUMNS, [hit.to_row() for hit in raw_hits])
     _write_rows(summary_dir / "cnls_merged_predictions.tsv", MERGED_COLUMNS, [hit.to_row() for hit in merged_hits])
@@ -347,6 +372,15 @@ def run_cnls_mapper(
     for key in error_keys:
         columns_by_key[key] = disabled_columns()
     return columns_by_key
+
+
+def _fetch_with_delay(mapped: _MappedRecord, cnls_mapper: CNLSMapperConfig) -> _FetchResult:
+    """Fetch one record and pace each worker before it accepts another query."""
+
+    result = _fetch_with_retries(mapped, cnls_mapper)
+    if cnls_mapper.request_delay_seconds > 0:
+        time.sleep(cnls_mapper.request_delay_seconds)
+    return result
 
 
 def parse_cnls_html(html_text: str, cnls_id: str, original_protein_id: str, input_name: str) -> CNLSParseResult:
@@ -470,9 +504,34 @@ def _submit_sequence(mapped: _MappedRecord, cnls_mapper: CNLSMapperConfig) -> tu
             "User-Agent": "hd_pipeline cNLS Mapper optional web client",
         },
     )
-    with urlopen(request, timeout=cnls_mapper.timeout_seconds) as response:  # noqa: S310 - configured user URL
+    with urlopen(  # noqa: S310 - configured user URL
+        request,
+        timeout=cnls_mapper.timeout_seconds,
+        context=_tls_context(cnls_mapper.tls_ca_bundle),
+    ) as response:
         payload = response.read().decode("utf-8", errors="replace")
         return payload, getattr(response, "status", None)
+
+
+@lru_cache(maxsize=8)
+def _tls_context(ca_bundle: str) -> ssl.SSLContext | None:
+    """Build a verified HTTPS context from the configured trust store."""
+
+    selection = str(ca_bundle).strip()
+    if selection.lower() == "system":
+        return None
+    if selection.lower() == "certifi":
+        try:
+            import certifi
+        except ImportError as exc:  # pragma: no cover - depends on deployment
+            raise RuntimeError(
+                "cNLS Mapper is configured with `tls_ca_bundle: certifi`, but certifi is not installed."
+            ) from exc
+        selection = certifi.where()
+    path = Path(selection).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(f"Configured cNLS Mapper CA bundle does not exist: {path}")
+    return ssl.create_default_context(cafile=str(path))
 
 
 def _multipart_body(parts: list[tuple[object, ...]]) -> tuple[bytes, str]:

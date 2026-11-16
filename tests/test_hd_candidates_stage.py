@@ -7,6 +7,7 @@ import json
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 SRC = Path(__file__).parents[1] / "scripts"
@@ -50,20 +51,17 @@ class CandidateStageTests(unittest.TestCase):
         self.config = {
             "sublocus_reassignment": {"enabled": True},
             "candidate_grouping": {
-                "require_same_strand": True, "minimum_overlap_bp": 1,
+                "minimum_overlap_bp": 1,
                 "minimum_overlap_fraction": 0.0, "maximum_gap_bp": 50,
                 "grouping_strategy": "constrained_connected_components",
                 "maximum_candidate_span_bp": 1000,
                 "maximum_distinct_queries": 8,
                 "maximum_single_alignment_expansion_bp": 500,
-                "split_overbroad_components": True,
-                "best_alignment": {"primary_metric": "evidence_score", "tie_breakers": []},
             },
             "candidate_neighborhoods": {
                 "maximum_candidate_distance_bp": 100,
                 "maximum_neighborhood_span_bp": 2000,
                 "maximum_candidates_per_neighborhood": 8,
-                "strand_policy": "allow_mixed",
                 "merge_strategy": "constrained_proximity",
             },
             "full_scaffold_selection": {
@@ -120,6 +118,9 @@ class CandidateStageTests(unittest.TestCase):
         strand: str = "+",
         query: str | None = None,
         score: float = 0.8,
+        query_start: int = 0,
+        query_end: int = 80,
+        query_length: int = 100,
     ) -> MiniprotAlignment:
         """Build one passing alignment using 1-based inclusive coordinates.
 
@@ -138,8 +139,10 @@ class CandidateStageTests(unittest.TestCase):
             alignment_id=identifier, work_unit_id="record_key", sample="S",
             locus=self.record["locus"], source_fasta=self.root / "source.fasta",
             source_record="ctg", scaffold="ctg", query_id=query or identifier,
-            target_start=start, target_end=end, strand=strand, query_start=0,
-            query_end=80, query_length=100, aligned_query_aa=80, matches=70,
+            target_start=start, target_end=end, strand=strand,
+            query_start=query_start, query_end=query_end,
+            query_length=query_length,
+            aligned_query_aa=query_end - query_start, matches=70,
             mismatches=None, identity=0.7, query_coverage=0.8,
             alignment_score=100.0, mapping_quality=60, frameshifts=0,
             stop_codons=0, intron_count=0, maximum_intron_bp=0,
@@ -237,6 +240,143 @@ class CandidateStageTests(unittest.TestCase):
         self.assertEqual(sum(item.alignment_count for item in candidates), len(members))
         self.assertIn(1, [item.alignment_count for item in candidates])
 
+    def test_observed_z_fragments_merge_across_a_360_bp_gap(self) -> None:
+        """Keep complementary AaHD1/Z evidence in one gene candidate."""
+        settings = dict(self.config["candidate_grouping"])
+        settings["maximum_gap_bp"] = 100
+        settings["fragmented_alignment_rescue"] = {
+            "enabled": True,
+            "maximum_gap_bp": 400,
+            "maximum_candidate_span_bp": 5000,
+            "minimum_query_midpoint_separation": 0.2,
+            "allowed_query_signatures": ["AaHD1"],
+        }
+        alignments = [
+            self.alignment(
+                "z4", 100, 500,
+                query="Aa5_HD1_ref_uniprot_Z5_ScUVM1-43_Q02530",
+                query_start=0, query_end=40,
+            ),
+            self.alignment(
+                "z5", 861, 1000,
+                query="ExtAa_HD1_homology_inferred_Z_KAL1737404.1",
+                query_start=60, query_end=100,
+            ),
+        ]
+        candidates, members, alerts = STAGE.build_gene_candidates(
+            self.record, alignments, settings
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0].alignment_count, 2)
+        self.assertEqual(len(members), 2)
+        self.assertIn("fragment_gap_rescued", candidates[0].candidate_flags)
+        self.assertEqual(
+            candidates[0].fragment_components,
+            (("z4",), ("z5",)),
+        )
+        serialized = STAGE.gene_row(candidates[0], self.root)
+        self.assertEqual(
+            json.loads(serialized["fragment_component_alignment_ids"]),
+            [["z4"], ["z5"]],
+        )
+        self.assertTrue(any(
+            row["alert_code"] == "fragment_gap_rescued" for row in alerts
+        ))
+
+    def test_fragment_rescue_protects_close_same_strand_hd_genes(self) -> None:
+        """Distance cannot merge A-beta genes or distinct/full Aa models."""
+        settings = dict(self.config["candidate_grouping"])
+        settings["maximum_gap_bp"] = 100
+        settings["fragmented_alignment_rescue"] = {
+            "enabled": True,
+            "maximum_gap_bp": 400,
+            "maximum_candidate_span_bp": 5000,
+            "minimum_query_midpoint_separation": 0.2,
+            "allowed_query_signatures": ["AaHD1"],
+        }
+        cases = {
+            "neighboring_Aa_HD1_HD2": [
+                self.alignment(
+                    "z", 100, 500, query="Aa1_HD1_ref_Z",
+                    query_start=0, query_end=40,
+                ),
+                self.alignment(
+                    "y", 801, 1100, query="Aa1_HD2_ref_Y",
+                    query_start=60, query_end=100,
+                ),
+            ],
+            "neighboring_Ab_HD1_fragments": [
+                self.alignment(
+                    "b1", 100, 500, query="Ab1_HD1.1_reference",
+                    query_start=0, query_end=40,
+                ),
+                self.alignment(
+                    "b2", 801, 1100, query="ExtAb_HD1_reference",
+                    query_start=60, query_end=100,
+                ),
+            ],
+            "neighboring_full_length_Aa_HD1": [
+                self.alignment(
+                    "a1", 100, 500, query="Aa1_HD1_ref_Z",
+                    query_start=0, query_end=100,
+                ),
+                self.alignment(
+                    "a2", 801, 1100, query="ExtAa_HD1_reference_Z",
+                    query_start=0, query_end=100,
+                ),
+            ],
+        }
+        for name, alignments in cases.items():
+            with self.subTest(name=name):
+                candidates, _, _ = STAGE.build_gene_candidates(
+                    self.record, alignments, settings
+                )
+                self.assertEqual(len(candidates), 2)
+
+    def test_fragment_rescue_obeys_minus_strand_query_order(self) -> None:
+        settings = dict(self.config["candidate_grouping"])
+        settings["maximum_gap_bp"] = 100
+        settings["maximum_candidate_span_bp"] = 5000
+        settings["fragmented_alignment_rescue"] = {
+            "enabled": True,
+            "maximum_gap_bp": 400,
+            "maximum_candidate_span_bp": 5000,
+            "minimum_query_midpoint_separation": 0.2,
+            "allowed_query_signatures": ["AaHD1"],
+        }
+        correct = [
+            self.alignment(
+                "left", 100, 500, "-", "Aa4_HD1_ref_Z",
+                query_start=60, query_end=100,
+            ),
+            self.alignment(
+                "right", 801, 1100, "-", "ExtAa_HD1_ref_Z",
+                query_start=0, query_end=40,
+            ),
+        ]
+        reversed_query_order = [
+            replace(correct[0], query_start=0, query_end=40),
+            replace(correct[1], query_start=60, query_end=100),
+        ]
+        self.assertEqual(len(STAGE.build_gene_candidates(
+            self.record, correct, settings
+        )[0]), 1)
+        self.assertEqual(len(STAGE.build_gene_candidates(
+            self.record, reversed_query_order, settings
+        )[0]), 2)
+
+    def test_production_gap_rescue_is_aa_hd1_only(self) -> None:
+        config = STAGE.load_candidate_config(
+            SRC.parent
+            / "configs/hd_gene_prediction/stage_yamls/candidates.yaml"
+        )
+        grouping = config["candidate_grouping"]
+        self.assertEqual(grouping["maximum_gap_bp"], 100)
+        self.assertEqual(
+            grouping["fragmented_alignment_rescue"]["allowed_query_signatures"],
+            ["AaHD1"],
+        )
+
     def test_unique_query_sublocus_votes_and_outgroup_exclusion(self) -> None:
         """Reassign by unique Aa/Ab IDs while excluding every outgroup hit."""
         cases = (
@@ -277,6 +417,67 @@ class CandidateStageTests(unittest.TestCase):
         disabled = self.vote(("Aa1_x", "Aa2_x"), "mat_Ab", False)
         self.assertEqual(disabled["inferred_sublocus"], "mat_Ab")
         self.assertIn("reassignment_disabled", disabled["warning"])
+
+    def test_extended_reference_ids_vote_for_their_named_sublocus(self) -> None:
+        """Treat ExtAa/ExtAb as extended reference sets, not outgroups."""
+        aa = self.vote(
+            ("ExtAa_HD1_homology_inferred_Z_AAF78245.1",), "mat_Ab"
+        )
+        self.assertEqual(aa["aa_query_count"], 1)
+        self.assertEqual(aa["ab_query_count"], 0)
+        self.assertEqual(aa["outgroup_query_count"], 0)
+        self.assertEqual(aa["inferred_sublocus"], "mat_Aa")
+
+        ab = self.vote(
+            (
+                "Ab1_HD1.1_ref_ncbi_Q1_reference",
+                "ExtAb_HD1_homology_inferred_Q_KAL1718446.1",
+            ),
+            "mat_Aa",
+        )
+        self.assertEqual(ab["aa_query_count"], 0)
+        self.assertEqual(ab["ab_query_count"], 2)
+        self.assertEqual(ab["outgroup_query_count"], 0)
+        self.assertEqual(ab["inferred_sublocus"], "mat_Ab")
+
+    def test_unbounded_query_count_keeps_one_overlapping_gene_candidate(self) -> None:
+        """Do not turn added reference homologs into extra genomic genes."""
+        settings = dict(self.config["candidate_grouping"])
+        settings["maximum_distinct_queries"] = None
+        alignments = [
+            self.alignment(
+                f"a{index}",
+                101 if index < 8 else 130,
+                300 if index < 8 else 280,
+                query=f"ExtAb_HD1_homology_inferred_S_ref{index}",
+            )
+            for index in range(10)
+        ]
+        candidates, members, alerts = STAGE.build_gene_candidates(
+            self.record, alignments, settings
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0].alignment_count, 10)
+        self.assertEqual(len(members), 10)
+        self.assertFalse(any(
+            item["alert_code"] == "candidate_component_split" for item in alerts
+        ))
+
+    def test_configured_query_count_guard_remains_available(self) -> None:
+        """Retain the optional legacy query-count guard when explicitly set."""
+        settings = dict(self.config["candidate_grouping"])
+        settings["maximum_distinct_queries"] = 2
+        alignments = [
+            self.alignment(f"a{index}", 101, 300, query=f"Ab{index}_ref")
+            for index in range(3)
+        ]
+        candidates, _, alerts = STAGE.build_gene_candidates(
+            self.record, alignments, settings
+        )
+        self.assertEqual(len(candidates), 2)
+        self.assertTrue(any(
+            item["alert_code"] == "candidate_component_split" for item in alerts
+        ))
 
     def test_two_neighborhoods_on_one_scaffold_vote_independently(self) -> None:
         """Do not move a complete scaffold when neighborhoods disagree."""
