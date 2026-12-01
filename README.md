@@ -92,6 +92,10 @@ The planned structure reports include Aα overlays by HD family and allele, Aβ 
 
 We modelled full-length reference and predicted variants of named literature pairs, then evaluated interchain contacts within the two pre-HD regions. The Aα panel covered Y4, Y5, Z4, and Z5, including same-family controls. The Aβ panel covered the characterised Ab1 and Ab4 proteins, including the reported R1–S4 and V1–Q4 combinations and their crossed comparisons. Literature expectations are kept in a reporting table and join the predicted pairs after inference. [Aα assay](https://pmc.ncbi.nlm.nih.gov/articles/PMC1208095/) · [Aβ assay](https://pmc.ncbi.nlm.nih.gov/articles/PMC12193891/) · [Literature panel workflow](scripts/esmfold2/README.md#aα-and-aβ-literature-tests)
 
+![pLDDT-coloured ESMFold2 cartoons of the Y4–Z5 and V1–Q4 reference pairs, with full-length and pre-HD views](figures/esmfold2_supported_pairs.png)
+
+*Experimental studies support Y4–Z5 binding at Aα and V1–Q4 interaction at Aβ. Each column shows one full-length ESMFold2 prediction and an enlarged view of its pre-HD coordinates. Colour denotes local residue confidence (pLDDT). The low ipTM and high mean interchain PAE indicate uncertainty in the overall relative placement of the chains. Models shown use seed 1 and reference accessions P37935/Q02530 and XRB46324.1/XRB46329.1.* [Asada et al. (1997)](https://doi.org/10.1093/genetics/147.1.117) · [Chu et al. (2025)](https://doi.org/10.3390/jof11060451)
+
 Arpeggio classified atom contacts in **946 Aα and 92 Aβ models**. The report retained contacts between residues with pLDDT ≥ 70 and PAE ≤ 10 Å in both directions. These thresholds define which predicted contacts enter this analysis.
 
 ![Arpeggio contact types for the Ab1 and Ab4 literature panel](figures/ab_literature_contacts.png)
