@@ -1,8 +1,8 @@
 # AF3 quality control
 
 This is stage 03 of the AF3 pipeline. It reads selected models from
-`data/af3/output/inference/` and writes plots and audit tables under
-`data/af3/qc/` according to `configs/af3/stage_yamls/03_qc.yaml`.
+`data/af3/full_length_references/output/inference/` and writes plots and audit tables under
+`data/af3/full_length_references/qc/` according to `configs/af3/stage_yamls/03_qc.yaml`.
 
 Run it after inference and review its outputs before structure annotation:
 

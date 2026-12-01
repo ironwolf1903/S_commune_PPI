@@ -1,18 +1,18 @@
 inputs:
-  data_pipeline_manifest: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/manifests/data_pipeline_manifest.tsv
+  data_pipeline_manifest: ../../../data/af3/full_length_references/manifests/data_pipeline_manifest.tsv
 
 paths:
-  inference_output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/output/inference
-  manifest_path: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/manifests/inference_manifest.tsv
-  model_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/model
-  temporary_batch_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/tmp/inference
-  per_target_log_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/logs/inference
+  inference_output_dir: ../../../data/af3/full_length_references/output/inference
+  manifest_path: ../../../data/af3/full_length_references/manifests/inference_manifest.tsv
+  model_dir: ../../../data/af3/model
+  temporary_batch_dir: ../../../data/af3/full_length_references/tmp/inference
+  per_target_log_dir: ../../../data/af3/full_length_references/logs/inference
 
 alphafold3:
   enroot_image: /dss/dssfs04/pn69za/pn69za-dss-0004/containers/shared/alphafold3/alphafold3_main-1e9ece2.sqsh
 
 batching:
-  batch_size: 50
+  batch_size: 5
 
 execution:
   resume: true

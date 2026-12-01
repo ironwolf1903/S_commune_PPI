@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 DEFAULT_ALIGNMENT_DIR = Path("data/hd_annotation/alignments/aa_predicted_catalogue")
 DEFAULT_ALLELE_DIR = Path(
-    "data/embeddings/analysis/full_context_pre_homeodomain/alleles/hdbscan_native"
+    "data/embeddings/analysis/prott5/alleles/hdbscan_native"
 )
 REGULAR_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
 BOLD_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"

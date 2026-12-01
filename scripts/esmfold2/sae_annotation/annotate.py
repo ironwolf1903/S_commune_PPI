@@ -5,7 +5,8 @@ from pathlib import Path
 
 import numpy as np
 
-from ..common import digest, file_sha, load_config, load_manifest, lock, save_json, write_tsv
+from ..common import (digest, file_sha, load_config, load_manifest, lock, save_json,
+                      write_tsv, target_directory, selected_path)
 from ..prediction.capture import atomic_npz, cache_directory, valid_capture
 from ..prediction.predict import run_root
 from ..structures import read_structure
@@ -63,7 +64,7 @@ def load_annotation_manifest(manifest_path, config_path=None):
     # manifest digest remains verified; this never authorizes old-code folding.
     manifest = load_manifest(manifest_path, verify_code=False)
     if config_path:
-        manifest["config"]["sae"] = load_config(config_path)["sae"]
+        manifest["config"]["sae"] = load_config(config_path, manifest["config"].get("run", {}).get("name"))["sae"]
     if not manifest["config"].get("sae", {}).get("enabled", False):
         raise ValueError("SAE is disabled or absent; supply --config with sae.enabled: true")
     return manifest
@@ -97,7 +98,8 @@ def annotate(manifest_path, config_path=None):
             if not valid_capture(root, target, config):
                 statuses.append({**status, "state": "missing_or_invalid_embeddings"})
                 continue
-            directory = output / "proteins" / key
+            directory = (target_directory(root, target) / "sae" if target.get("relative_directory")
+                         else output / "proteins" / key)
             captured = cache_directory(root, target)
             signature = digest([assets, file_sha(captured / "layer60.npz"), "sae_annotation_v1"])
             provenance_path = directory / "provenance.json"
@@ -137,7 +139,7 @@ def annotate(manifest_path, config_path=None):
             dense_top = np.zeros((len(top), target["length"]), dtype=np.float32)
             for row, i in enumerate(top):
                 dense_top[row] = np.where(arrays["feature_ids"] == i, arrays["normalized"], 0).sum(axis=1)
-            selected = root / "selected" / f"{key}.cif"
+            selected = selected_path(root, target)
             plddt = None
             if selected.exists():
                 seq, _, plddt = read_structure(selected.read_text())

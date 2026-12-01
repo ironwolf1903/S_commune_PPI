@@ -1,15 +1,24 @@
 # CPU-only pooled embedding analysis. Alignment/tree workflows have separate configs.
 # FASTAs, embedding directories and reference status live only in embeddings.yaml.
 embedding_config: embeddings.yaml
-output_dir: ../../data/embeddings/analysis/full_context_pre_homeodomain
+output_dir: ../../data/embeddings/analysis/{cache_name}
 
 # Selected automatically from embeddings.yaml; common plots/inputs stay above/below.
 # ProtT5 retains the established Euclidean thresholds in runs.pooled_native.
 model_overrides:
   esmc:
-    output_dir: ../../data/embeddings/analysis/{cache_name}/full_context_pre_homeodomain
     runs:
       pooled_native:
+        clustering:
+          metric: cosine
+        overrides:
+          AaHD1: {cluster_selection_epsilon: 0.0}
+          AaHD2: {cluster_selection_epsilon: 0.0}
+          AbHD1: {cluster_selection_epsilon: 0.0}
+          AbHD2: {cluster_selection_epsilon: 0.0}
+        visualizations:
+          umap: {metric: cosine}
+      mixed_context_native:
         clustering:
           metric: cosine
         overrides:
@@ -75,6 +84,51 @@ runs:
       pca:
         method: pca
         dimensions: 3             # 3D overview + per-HD PC1/PC2 and PC2/PC3 panels
+      umap:
+        method: umap
+        n_neighbors: 5
+        min_dist: 0.1
+        metric: euclidean
+        random_state: 42
+      tsne:
+        method: tsne
+        pre_pca_dimensions: 50
+        perplexity: 30
+        random_state: 42
+    baseline:
+      repeats: 100
+      seed: 42
+      noise_policy: exclude
+
+  # Mixed biological view: compact, comparable A-alpha N termini; full-length
+  # A-beta proteins, whose N-terminal lengths differ substantially.
+  mixed_context_native:
+    enabled: false
+    embedding_view:
+      AaHD1: pre_homeodomain
+      AaHD2: pre_homeodomain
+      AbHD1: full_length
+      AbHD2: full_length
+    space:
+      method: native
+    clustering:
+      metric: euclidean
+      cluster_selection_epsilon: 0.0
+    overrides:
+      AaHD1:
+        cluster_selection_epsilon: 0.375
+      AaHD2:
+        cluster_selection_epsilon: 0.325
+      AbHD1:
+        min_samples: 2
+        cluster_selection_epsilon: 0.35
+      AbHD2:
+        min_samples: 2
+        cluster_selection_epsilon: 0.35
+    visualizations:
+      pca:
+        method: pca
+        dimensions: 3
       umap:
         method: umap
         n_neighbors: 5

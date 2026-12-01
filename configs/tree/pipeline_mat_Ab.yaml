@@ -2,7 +2,7 @@
 # Queue/resources are CLI options of 00_pipeline/submit_pipeline.py.
 inputs:
   embedding_config: ../embeddings/embeddings.yaml
-  allele_assignments: ../../data/embeddings/analysis/full_context_pre_homeodomain/alleles/hdbscan_native/tables/assignments/allele_assignment.tsv
+  allele_assignments: ../../data/embeddings/analysis/prott5/alleles/hdbscan_native/tables/assignments/allele_assignment.tsv
   include_references: true
   outgroups: ../../data/tree/reference/outgroups.tsv
 

@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 
 DEFAULT_PRE_HD_FASTA = Path("data/hd_annotation/fasta/selected_constructs.mat_Aa_pred.fasta")
-DEFAULT_ALLELE_DIR = Path("data/embeddings/analysis/full_context_pre_homeodomain/alleles/hdbscan_native")
+DEFAULT_ALLELE_DIR = Path("data/embeddings/analysis/prott5/alleles/hdbscan_native")
 DEFAULT_OUTPUT = Path("data/hd_annotation/alignments/aa_predicted_catalogue/pre_hd_allele_consensus")
 DEFAULT_MAFFT = Path("/dss/dsshome1/04/ra28fib/miniconda3/envs/iqtree/bin/mafft")
 REGULAR_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"

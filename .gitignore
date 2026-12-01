@@ -6,3 +6,5 @@ __pycache__/
 *.py[cod]
 SLURM_outs/
 hmmer/
+SLURM/
+research-notebook/

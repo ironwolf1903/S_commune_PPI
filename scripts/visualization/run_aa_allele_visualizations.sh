@@ -21,7 +21,7 @@ export MKL_NUM_THREADS="${SLURM_CPUS_PER_TASK:-4}"
 export NUMBA_NUM_THREADS="${SLURM_CPUS_PER_TASK:-4}"
 if [[ "${1:-}" != "--residues-only" ]]; then
 python scripts/visualization/render_aa_pre_hd_all_grouped.py \
-    --pre-hd-fasta data/embeddings/Schizophyllum_commune/predicted/full_context_matAa/slices/pre_homeodomain/sequences.faa \
+    --pre-hd-fasta data/embeddings/prott5/Schizophyllum_commune/predicted/full_context_matAa/slices/pre_homeodomain/sequences.faa \
     --output-dir data/visualizations/alleles/matAa/msa \
     --threads "${SLURM_CPUS_PER_TASK:-4}"
 fi

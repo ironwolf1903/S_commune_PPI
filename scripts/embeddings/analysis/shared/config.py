@@ -104,9 +104,6 @@ def load_config(path: Path) -> dict:
         enabled = raw.get("enabled", True)
         if not isinstance(enabled, bool):
             raise ConfigError(f"runs.{name}.enabled must be boolean")
-        view = raw.get("embedding_view", defaults.get("embedding_view", "full_length"))
-        if view not in {"full_length", "pre_homeodomain"}:
-            raise ConfigError("embedding_view must be full_length or pre_homeodomain")
         partition = raw.get("partition", defaults.get("partition", "per_hd_type"))
         if partition not in {"per_hd_type", "uniform"}:
             raise ConfigError("partition must be per_hd_type or uniform")
@@ -114,6 +111,34 @@ def load_config(path: Path) -> dict:
         if not isinstance(classes, list) or not classes or any(x not in CLASSES for x in classes) or len(set(classes)) != len(classes):
             raise ConfigError(f"hd_types must select unique entries from {CLASSES}")
         classes = [x for x in CLASSES if x in classes]
+        view = raw.get("embedding_view", defaults.get("embedding_view", "full_length"))
+        if isinstance(view, dict):
+            strict_keys(view, set(classes), f"runs.{name}.embedding_view")
+            missing_views = [hd_type for hd_type in classes if hd_type not in view]
+            if missing_views:
+                raise ConfigError(
+                    f"runs.{name}.embedding_view must define every selected HD type; "
+                    f"missing: {', '.join(missing_views)}"
+                )
+            invalid_views = {
+                hd_type: selected_view for hd_type, selected_view in view.items()
+                if selected_view not in {"full_length", "pre_homeodomain"}
+            }
+            if invalid_views:
+                raise ConfigError(
+                    "embedding_view values must be full_length or pre_homeodomain: "
+                    f"{invalid_views}"
+                )
+            if partition == "uniform" and len(set(view.values())) > 1:
+                raise ConfigError(
+                    "Mixed per-HD embedding views require partition: per_hd_type; "
+                    "their vector distributions must not be clustered together"
+                )
+            view = {hd_type: view[hd_type] for hd_type in classes}
+        elif view not in {"full_length", "pre_homeodomain"}:
+            raise ConfigError(
+                "embedding_view must be full_length, pre_homeodomain, or a complete per-HD mapping"
+            )
         space = mapping(raw.get("space"), f"runs.{name}.space")
         if space.get("method") == "native":
             strict_keys(space, {"method"}, f"runs.{name}.space")

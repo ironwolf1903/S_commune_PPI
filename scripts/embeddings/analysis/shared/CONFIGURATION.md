@@ -13,7 +13,7 @@ PCoA, precomputed residue-distance or GPU mode.
 | `embedding_config` | Generation YAML containing input/cache paths |
 | `model_overrides` | Optional settings selected by the generation YAML's backend; shared settings are inherited |
 | `output_dir` | Named-run output root |
-| `defaults.embedding_view` | `full_length` or `pre_homeodomain` pooled cache |
+| `defaults.embedding_view` | One pooled-cache view used when a run does not override it |
 | `defaults.partition` | `per_hd_type` or `uniform` |
 | `defaults.hd_types` | Subset of AaHD1, AaHD2, AbHD1, AbHD2 |
 | `defaults.clustering` | Shared estimator and parameters |
@@ -26,9 +26,12 @@ PCoA, precomputed residue-distance or GPU mode.
 | `execution.total_cpus` | Explicit budget, otherwise Slurm allocation, otherwise 1 |
 | `execution.existing_output` | `archive` or `error` |
 
-Named run overrides may also select their own embedding view, partition or HD
-classes. Switching an estimator/reduction method replaces that method's old
-parameters instead of silently inheriting irrelevant keys.
+Named runs may select one embedding view for every HD class or provide a
+complete per-HD mapping, for example Aα `pre_homeodomain` and Aβ `full_length`.
+Mixed mappings require `partition: per_hd_type`, preventing incomparable vector
+distributions from entering one clustering fit. Runs may also override the HD
+classes or partition. Switching an estimator/reduction method replaces that
+method's old parameters instead of silently inheriting irrelevant keys.
 
 `model_overrides.prott5` and `.esmc` can override `output_dir`, `defaults`,
 `plots`, and `runs`. The active backend is read from `embeddings.yaml`; there is

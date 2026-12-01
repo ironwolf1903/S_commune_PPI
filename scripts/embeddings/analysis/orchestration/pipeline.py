@@ -20,8 +20,10 @@ def run(config, stage="all", names=None):
         logging.info("Run %s: view=%s, space=%s, stage=%s", name, item["embedding_view"], item["space"]["method"], stage)
         execute_run(item, stage)
     root = Path(config["output_dir"])
-    root.mkdir(parents=True, exist_ok=True)
-    write_json({"stage": stage, "completed_runs": selected, "config_path": config["config_path"]}, root / "latest_invocation.json")
+    metadata = root / "metadata"
+    metadata.mkdir(parents=True, exist_ok=True)
+    write_json({"stage": stage, "completed_runs": selected, "config_path": config["config_path"]},
+               metadata / "latest_invocation.json")
 
 
 def main():

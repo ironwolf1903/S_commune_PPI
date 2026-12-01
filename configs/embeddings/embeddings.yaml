@@ -1,7 +1,7 @@
 embedding:
   model:
     # Change only this selector to switch models; analysis follows it.
-    backend: esmc               # prott5 | esmc
+    backend: prott5             # prott5 | esmc
     options:
       prott5:
         cache_name: prott5

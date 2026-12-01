@@ -6,17 +6,16 @@ from Bio.PDB import MMCIFParser
 from Bio.SeqUtils import seq1
 
 
-def read_structure(cif_text):
+def read_chains(cif_text):
     structure = MMCIFParser(QUIET=True).get_structure("protein", io.StringIO(cif_text))
     models = list(structure)
     if len(models) != 1:
         raise ValueError("Expected exactly one model in mmCIF")
-    chains = [list(c.get_residues()) for c in models[0]]
-    chains = [[r for r in residues if r.id[0] == " "] for residues in chains]
-    chains = [residues for residues in chains if residues]
-    if len(chains) != 1 or not chains[0]:
-        raise ValueError("Expected exactly one protein chain")
-    residues = chains[0]
+    chains = [(c.id, [r for r in c.get_residues() if r.id[0] == " "]) for c in models[0]]
+    return [(name, *_residue_arrays(residues)) for name, residues in chains if residues]
+
+
+def _residue_arrays(residues):
     sequence = "".join(seq1(r.resname, undef_code="X") for r in residues)
     if any("CA" not in r for r in residues):
         raise ValueError("Missing CA atoms")
@@ -27,6 +26,13 @@ def read_structure(cif_text):
     ):
         raise ValueError("Invalid coordinates or mmCIF pLDDT scale")
     return sequence, ca, plddt
+
+
+def read_structure(cif_text):
+    chains = read_chains(cif_text)
+    if len(chains) != 1:
+        raise ValueError("Expected exactly one protein chain")
+    return chains[0][1:]
 
 
 def confidence_metrics(plddt, pae, low=70, very_low=50):

@@ -25,6 +25,7 @@ From the repository root:
 ```bash
 sbatch scripts/embeddings/generation/submit_embeddings.sh
 sbatch scripts/embeddings/analysis/orchestration/run_analysis.sh --run pooled_native
+sbatch scripts/embeddings/analysis/orchestration/run_analysis.sh --run mixed_context_native
 sbatch scripts/embeddings/analysis/orchestration/run_analysis.sh --run pooled_native --stage plot
 ```
 
@@ -46,9 +47,10 @@ The single generation launcher selects the installed Conda runtime for the
 backend (overridable with `--conda-env`). Its default A100/H100 resources support
 both models; for ProtT5 they may be overridden through ordinary `sbatch` options.
 ESM-C reuses the installed language-model weights and libraries; it does not
-execute the folding pipeline. Existing legacy ProtT5 caches remain untouched;
-`data/embeddings/prott5/Schizophyllum_commune` links to their existing location
-so selecting ProtT5 can resume them without copying or recomputation.
+execute the folding pipeline. Caches and analysis outputs are model-scoped:
+`data/embeddings/{cache_name}/...` and
+`data/embeddings/analysis/{cache_name}/...`. ProtT5 data are stored as real
+directories under `prott5`; no compatibility symlinks are required.
 
 ESM-C currently saves final-layer (layer 80) states. `cache_name` includes the
 layer so a later layer-60 comparison cannot resume or overwrite these vectors.
@@ -58,6 +60,10 @@ include all four HD classes, native HDBSCAN, 3D PCA with consecutive-axis
 panels, and 2D UMAP/t-SNE. No MSA, vcMSA, residue-distance/PCoA or GPU application
 remains in embedding analysis. Generation still saves residue vectors for other
 analyses, including the tree workflow and standalone residue visualizations.
+`pooled_native` is the established all-pre-homeodomain run.
+`mixed_context_native` is opt-in: Aα uses pre-homeodomain vectors while Aβ uses
+full-length vectors. A run's `embedding_view` may be one view string or a
+complete per-HD mapping; mixed views require per-HD partitioning.
 
 ## Repository map
 

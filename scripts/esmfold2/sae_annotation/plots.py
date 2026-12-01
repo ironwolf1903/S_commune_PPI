@@ -5,6 +5,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+from ..common import target_directory
 
 COLORS = {"AaHD1": "#0072B2", "AaHD2": "#CC79A7", "AbHD1": "#009E73", "AbHD2": "#D55E00"}
 
@@ -26,7 +27,8 @@ def plot_protein(root, target, features, values, dictionary, plddt, regions, set
     ax.set_yticks(range(n), [f"F{i}: {shorten(str(dictionary[i]['summary']), width=65, placeholder='…')}"
                             for i in features], fontsize=8)
     ax.set_title(f"{target['allele']} · {target['hd_class']} · {target['source']}\n"
-                 f"n=1 protein; n={length} residues; top {n} features (ranked by peak)")
+                 f"n=1 protein variant; n={target.get('member_count', 1)} represented records; "
+                 f"n={length} residues; top {n} features")
     fig.colorbar(image, ax=ax, label="Activation / UniRef90 maximum × IDF", pad=.01)
     for row in regions:
         if row["protein_id"] == target["protein_id"]:
@@ -44,7 +46,9 @@ def plot_protein(root, target, features, values, dictionary, plddt, regions, set
     fig.text(.5, -.02, target["protein_id"] + "\nSAE features are exploratory, not confirmed functional annotations.",
              ha="center", fontsize=7, wrap=True)
     fig.tight_layout()
-    save(fig, root / "plots/proteins" / f"{target['target_key']}.png", settings)
+    path = (target_directory(root.parent, target) / "plots/quality_and_sae.png"
+            if target.get("relative_directory") else root / "plots/proteins" / f"{target['target_key']}.png")
+    save(fig, path, settings)
 
 
 def plot_catalogue(root, records, dictionary, categories, pairs, overlap, total_residues, settings):

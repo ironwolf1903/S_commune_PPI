@@ -35,7 +35,8 @@ sbatch --clusters=lrz --partition=lrz-cpu --qos=cpu \
 
 Complete generation caches are required. Analysis does not automatically submit
 allele definition. Stages are `cluster`, `plot`, or `all` (default). Named
-`--run` selectors may be repeated. Plot-only requires `clustering_complete.json`.
+`--run` selectors may be repeated. Plot-only requires
+`RUN/metadata/clustering_complete.json`.
 
 ## Configuration and deterministic outputs
 
@@ -54,25 +55,29 @@ analysis/
   plotting/           figures/projections and plot-only submitter
 
 output_dir/
-  latest_invocation.json
+  metadata/latest_invocation.json
   pooled_native/
-    resolved_config.json
-    provenance.json
-    summary.tsv
-    clustering_complete.json
-    plotting_complete.json
-    shards/AaHD1/                       # selected HD classes only
-      proteins.tsv
-      space/                           # native/fitted vectors, coordinates
-      distances/                       # full clustering-space pair distances
-      clustering/                      # assignments, centers, support, metrics
-      visualizations/pca/              # plotting coordinates and metadata
-    plots/pca/, umap/, tsne/, qc/        # PNG only
+    tables/                             # TSV only
+      summary.tsv
+      shards/AaHD1/                    # selected HD classes only
+        proteins.tsv
+        space/, distances/, clustering/, visualizations/
+    arrays/                             # NPY/NPZ only; same shard/stage tree
+      shards/AaHD1/space/, distances/, clustering/, visualizations/
+    metadata/                           # JSON only; same shard/stage tree
+      resolved_config.json
+      provenance.json
+      clustering_complete.json
+      plotting_complete.json
+      shards/AaHD1/space/, clustering/, visualizations/
+    plots/pca/, umap/, tsne/, qc/       # PNG only
   archive/                              # previous selected runs
 ```
 
 Protein IDs, stable sorted HD classes and ID-based cluster numbering make joins
 reproducible. Each run saves source/config/code checksums and package versions.
+The format-separated trees use identical biological/stage subpaths, so outputs
+remain easy to locate without mixing TSV, binary array, JSON and PNG files.
 Changing input data or methods requires clustering again. With
 `execution.existing_output: archive`, only the selected run is archived before
 replacement; allele outputs elsewhere under the analysis root are not moved.

@@ -37,6 +37,7 @@ def valid_capture(root, target, config):
         return (metadata["sequence_sha256"] == target["sequence_sha256"]
                 and metadata["model_revision"] == config["model"]["revision"]
                 and metadata["source_commit"] == config["model"]["source_commit"]
+                and metadata.get("esmc_transformer_engine") == config["model"].get("esmc_transformer_engine")
                 and metadata["layer"] == LAYER
                 and metadata["shape"] == [target["length"], DIMENSION]
                 and metadata["sha256"] == file_sha(directory / "layer60.npz"))
@@ -62,6 +63,7 @@ def save_capture(root, target, config, states, *, source):
             "layer": LAYER, "representation": "ESMC hidden state; embedding output is layer 0",
             "model_revision": config["model"]["revision"],
             "source_commit": config["model"]["source_commit"],
+            "esmc_transformer_engine": config["model"].get("esmc_transformer_engine"),
             "source": source, "lm_mask_pct": 0, "dtype": "float32",
             "sha256": file_sha(directory / "layer60.npz"),
         })
@@ -145,5 +147,9 @@ def extract_existing(manifest_path, config_path, task_index):
             raise RuntimeError("extract-sae needs a GPU allocation")
         os.environ["HF_HUB_OFFLINE"] = "1"
         model = EsmFold2Model.from_pretrained(config["model"]["directory"], device="cuda", esmc_precision="bf16").eval()
+        engine = config["model"].get("esmc_transformer_engine")
+        if engine:
+            from .transformer_engine import fuse_esmc_layers
+            fuse_esmc_layers(model.esmc, engine)
         for target in missing:
             extract_without_folding(model, root, target, config)

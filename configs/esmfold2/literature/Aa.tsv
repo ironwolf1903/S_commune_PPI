@@ -1,0 +1,11 @@
+gene_a	gene_b	expected_label	evidence_basis
+Y4	Y4	unknown	Same-family association control; regulatory recognition unassigned
+Y4	Y5	unknown	Same-family association control; regulatory recognition unassigned
+Y4	Z5	positive	Asada 1997; N-terminal recognition; expectation transferred by named pair
+Y4	Z4	negative	Asada 1997; N-terminal recognition; expectation transferred by named pair
+Y5	Y5	unknown	Same-family association control; regulatory recognition unassigned
+Y5	Z5	negative	Asada 1997; N-terminal recognition; expectation transferred by named pair
+Y5	Z4	positive	Asada 1997; N-terminal recognition; expectation transferred by named pair
+Z5	Z5	unknown	Same-family association control; regulatory recognition unassigned
+Z5	Z4	unknown	Same-family association control; regulatory recognition unassigned
+Z4	Z4	unknown	Same-family association control; regulatory recognition unassigned

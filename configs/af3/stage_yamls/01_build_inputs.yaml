@@ -1,10 +1,11 @@
 inputs:
   fastas:
-    - /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/hd_annotation/fasta/af3_structured_regions.fasta
+    - ../../../data/sequences/reference/Schizophyllum_commune/matAa/mat_Aa_reference.faa
+    - ../../../data/sequences/reference/Schizophyllum_commune/matAb/mat_Ab_reference.faa
 
 paths:
-  input_json_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/input/json
-  manifest_path: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/manifests/build_inputs_manifest.tsv
+  input_json_dir: ../../../data/af3/full_length_references/input/json
+  manifest_path: ../../../data/af3/full_length_references/manifests/build_inputs_manifest.tsv
 
 alphafold3:
   input_version: 4

@@ -1,4 +1,4 @@
-"""Stage 03: allele-level distributions and shared-reference AF3 comparison."""
+"""Stage 03: per-run folding confidence, completeness and allele distributions."""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -13,60 +13,20 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from ..common import file_sha, load_manifest, lock, read_tsv, save_json, write_tsv
+from ..common import (load_manifest, lock, save_json, write_tsv,
+                      target_directory, model_rank)
 from ..prediction.predict import retire_selection, run_root, sample_fingerprint, valid_sample
-from ..structures import (confidence_metrics, matched_slice, read_structure,
-                        superposed_rmsd)
+from ..structures import confidence_metrics, superposed_rmsd
 
-META = ["protein_id", "allele", "hd_class", "source", "length"]
+META = ["protein_id", "allele", "hd_class", "source", "length", "member_count",
+        "reference_count", "predicted_count", "cluster_label", "hd_gene"]
 METRICS = ["ptm", "mean_plddt", "median_plddt", "fraction_below_low",
            "fraction_below_very_low", "mean_offdiagonal_pae", "seconds", "peak_gpu_gb",
            "ca_chain_breaks_over_4_5A", "nonadjacent_ca_pairs_under_3A"]
 COLORS = {"AaHD1": "#0072B2", "AaHD2": "#CC79A7", "AbHD1": "#009E73", "AbHD2": "#D55E00"}
 
 
-def compare_reference(target, esm_cif, submitted, af3_root):
-    row = {"protein_id": target["protein_id"], "status": "skipped", "reason": ""}
-    if not target["af3_reference"]:
-        row["reason"] = "not_a_reference_control"
-        return row
-    original = submitted.get(target["protein_id"])
-    if original is None or original.get("build_status") != "success":
-        row["reason"] = "not_in_successful_af3_submission"
-        return row
-    try:
-        job = original["af3_job_name"]
-        if Path(job).name != job:
-            raise ValueError("Unsafe AF3 job name")
-        af3_cif = Path(af3_root) / job / f"{job}_model.cif"
-        data = json.loads(Path(original["raw_json_path"]).read_text())
-        sequences = data["sequences"]
-        if len(sequences) != 1:
-            raise ValueError("AF3 submission is not monomeric")
-        submitted_sequence = sequences[0]["protein"]["sequence"]
-        if original["sequence_sha256"] != __import__("hashlib").sha256(
-            submitted_sequence.encode()
-        ).hexdigest():
-            raise ValueError("AF3 submitted sequence hash mismatch")
-        af3_seq, af3_ca, af3_plddt = read_structure(af3_cif.read_text())
-        if af3_seq != submitted_sequence:
-            raise ValueError("AF3 structure does not match its submission")
-        esm_seq, esm_ca, esm_plddt = read_structure(Path(esm_cif).read_text())
-        if esm_seq != target["sequence"]:
-            raise ValueError("ESMFold2 structure does not match its submission")
-        match = matched_slice(esm_seq, af3_seq)
-        row.update({
-            "status": "compared", "matched_start": match.start + 1, "matched_end": match.stop,
-            "matched_residues": len(af3_seq),
-            "ca_rmsd_A": superposed_rmsd(esm_ca[match], af3_ca),
-            "esm_mean_plddt_matched": float(esm_plddt[match].mean()),
-            "af3_mean_plddt_matched": float(af3_plddt.mean()),
-            "esm_cif_sha256": file_sha(esm_cif), "af3_cif_sha256": file_sha(af3_cif),
-            "af3_cif": str(af3_cif),
-        })
-    except (OSError, KeyError, ValueError) as exc:
-        row["reason"] = str(exc)
-    return row
+from ..af3_comparison.reference import compare_reference  # historical public import
 
 
 def natural_key(value):
@@ -119,16 +79,27 @@ def allele_plots(rows, directory, config):
                     if limits:
                         ax.set_ylim(*limits)
                     ax.grid(axis="y", alpha=.2)
-                fig.suptitle("Allele-level quality · circles: predicted; diamonds: references\n"
-                             "One selected model per protein; boxes summarize predictions only", fontsize=11)
+                fig.suptitle("Allele-level quality · circles: predicted; diamonds: reference-containing groups\n"
+                             "n = distinct folded variants after allele/cluster deduplication; boxes: prediction-only groups", fontsize=10)
                 fig.tight_layout()
                 fig.savefig(directory / f"{locus}_{metric}_{offset // width + 1:02d}.png", dpi=config["dpi"])
                 plt.close(fig)
 
 
 def collect(manifest_path):
-    manifest = load_manifest(manifest_path)
+    manifest = load_manifest(manifest_path, verify_code=False)
     config = manifest["config"]
+    if config.get("run", {}).get("mode") == "multimer":
+        from .multimer import collect_complexes
+        labels = Path(manifest_path).parent / "pairs.tsv"
+        if labels.is_file() or manifest.get("panel_variants"):
+            from .contacts import apply_pair_labels
+            apply_pair_labels(manifest, labels)
+        complete = collect_complexes(manifest)
+        if manifest.get("panel_variants"):
+            from .contacts import analyze
+            analyze(manifest)
+        return complete
     root = run_root(manifest)
     with lock(root / "locks/qc.lock"):
         # Preserve old figures, but never expose stale successful-run plots as
@@ -138,19 +109,9 @@ def collect(manifest_path):
             archive = root / "qc/previous_plots" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
             archive.parent.mkdir(parents=True, exist_ok=True)
             plots.rename(archive)
-        samples, proteins, status, comparisons, regions, residues = [], [], [], [], [], []
-        af3 = config["qc"]["af3"]
-        submitted = {}
-        if af3["enabled"]:
-            # A missing comparison source is an explicit error, never an empty
-            # "successful" benchmark.
-            records = read_tsv(af3["submission_manifest"])
-            for row in records:
-                if row["sequence_id"] in submitted:
-                    raise ValueError("Duplicate AF3 manifest ID")
-                submitted[row["sequence_id"]] = row
+        samples, proteins, status, regions, residues = [], [], [], [], []
         for target in manifest["targets"]:
-            directory = root / "predictions" / target["target_key"]
+            directory = target_directory(root, target)
             available = []
             for seed in config["model"]["seeds"]:
                 sample = directory / f"seed_{seed}"
@@ -168,7 +129,7 @@ def collect(manifest_path):
             if len(available) != len(config["model"]["seeds"]):
                 retire_selection(root, target)
                 continue
-            best = sorted(available, key=lambda r: (-r["ptm"], -r["mean_plddt"], r["seed"]))[0]
+            best = sorted(available, key=model_rank)[0]
             sample = directory / f"seed_{best['seed']}"
             with np.load(sample / "confidence.npz") as archive:
                 plddt, pae = archive["plddt"], archive["pae"]
@@ -186,6 +147,8 @@ def collect(manifest_path):
                 "selected_cif": str(sample / "model.cif"),
             }
             proteins.append(protein)
+            if target.get("relative_directory"):
+                plot_target_quality(directory, target, plddt, pae, best, config["qc"])
             residues.extend({"protein_id": target["protein_id"], "position": i + 1,
                              "amino_acid": aa, "plddt": float(p)}
                             for i, (aa, p) in enumerate(zip(target["sequence"], plddt)))
@@ -194,8 +157,6 @@ def collect(manifest_path):
                     sl = slice(region["start"] - 1, region["end"])
                     regions.append({**region, **confidence_metrics(
                         plddt[sl], pae[sl, sl], config["qc"]["low_plddt"], config["qc"]["very_low_plddt"])})
-            if af3["enabled"]:
-                comparisons.append(compare_reference(target, sample / "model.cif", submitted, af3["output_directory"]))
         tables = root / "qc/tables"
         write_tsv(tables / "sample_status.tsv", status, META + ["seed", "state"])
         write_tsv(tables / "samples.tsv", samples, META + ["seed"] + METRICS)
@@ -203,10 +164,6 @@ def collect(manifest_path):
             "sample_plddt_sd", "sample_ptm_min", "sample_ptm_max", "mean_sample_pair_ca_rmsd_A", "selected_cif"])
         write_tsv(tables / "residue_confidence.tsv", residues, ["protein_id", "position", "amino_acid", "plddt"])
         write_tsv(tables / "regions.tsv", regions, ["protein_id", "region", "start", "end"] + METRICS)
-        write_tsv(tables / "af3_shared_references.tsv", comparisons, [
-            "protein_id", "status", "reason", "matched_start", "matched_end", "matched_residues",
-            "ca_rmsd_A", "esm_mean_plddt_matched", "af3_mean_plddt_matched",
-            "esm_cif_sha256", "af3_cif_sha256", "af3_cif"])
         grouped = defaultdict(list)
         for row in proteins:
             grouped[(row["allele"], row["hd_class"], row["source"])].append(row)
@@ -224,32 +181,31 @@ def collect(manifest_path):
             for s in ["median", "q25", "q75"]]
         write_tsv(tables / "allele_summary.tsv", summaries, fields)
         allele_plots(proteins, root / "qc/plots/alleles", config["qc"])
-        compared = [r for r in comparisons if r["status"] == "compared"]
-        if compared:
-            fig, ax = plt.subplots(figsize=(6, 5))
-            for row in compared:
-                ax.scatter(row["af3_mean_plddt_matched"], row["esm_mean_plddt_matched"],
-                           color=COLORS[next(t["hd_class"] for t in manifest["targets"]
-                                             if t["protein_id"] == row["protein_id"])],
-                           edgecolor="black")
-            ax.plot([0, 100], [0, 100], "--", color="gray")
-            ax.set(xlim=(0, 100), ylim=(0, 100), xlabel="AF3 mean pLDDT · matched residues",
-                   ylabel="ESMFold2 mean pLDDT · matched residues",
-                   title=f"Shared reference controls only (n={len(compared)})\nConfidence agreement is not experimental validation")
-            fig.tight_layout()
-            plot = root / "qc/plots/af3"
-            plot.mkdir(parents=True, exist_ok=True)
-            fig.savefig(plot / "shared_reference_confidence.png", dpi=config["qc"]["dpi"])
-            plt.close(fig)
         save_json(root / "qc/summary.json", {
             "expected_proteins": len(manifest["targets"]), "complete_proteins": len(proteins),
             "expected_samples": len(status), "valid_samples": len(samples),
             "incomplete_proteins": len(manifest["targets"]) - len(proteins),
-            "af3_references_compared": len(compared), "af3_enabled": af3["enabled"],
             "region_qc": "provided" if manifest["regions"] else "not_configured",
             "confidence_units": "pLDDT 0–100; pTM 0–1; PAE Angstrom",
             "ranking": "pTM, then mean pLDDT, then lowest seed",
             "interpretation": "QC reports, not automatic biological acceptance; CA checks are not all-atom validation.",
         })
-        print(f"QC: {len(proteins)}/{len(manifest['targets'])} complete proteins; {len(compared)} AF3 controls")
+        print(f"QC: {len(proteins)}/{len(manifest['targets'])} complete proteins")
         return len(proteins) == len(manifest["targets"])
+
+
+def plot_target_quality(directory, target, plddt, pae, metrics, settings):
+    fig, (ax, matrix) = plt.subplots(1, 2, figsize=(12, 4), constrained_layout=True)
+    ax.plot(np.arange(1, len(plddt) + 1), plddt, color="#0072B2", lw=1)
+    ax.axhline(settings["low_plddt"], color="gray", ls="--", lw=.8)
+    ax.set(xlabel="Full-length residue position", ylabel="pLDDT", ylim=(0, 100))
+    img = matrix.imshow(pae, cmap="viridis_r", origin="lower", aspect="equal")
+    matrix.set(xlabel="Residue index", ylabel="Residue index")
+    fig.colorbar(img, ax=matrix, label="PAE (Å)")
+    fig.suptitle(f"{target['allele']} · {target.get('hd_gene', target['hd_class'])} · "
+                 f"pTM={metrics['ptm']:.3f}\nn=1 model; n={len(plddt)} residues; "
+                 f"n={target.get('member_count', 1)} represented records")
+    path = directory / "plots/quality.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=settings["dpi"])
+    plt.close(fig)

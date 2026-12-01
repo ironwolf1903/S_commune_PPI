@@ -5,7 +5,7 @@ import pytest
 import torch
 
 SPEC = importlib.util.spec_from_file_location('optimization_check',
-    Path(__file__).resolve().parents[1] / 'scripts/esmfold2/check_optimizations.py')
+    Path(__file__).resolve().parents[1] / 'scripts/esmfold2/setup/check_optimizations.py')
 CHECK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECK)
 

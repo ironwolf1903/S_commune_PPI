@@ -1,0 +1,9 @@
+gene_a	gene_b	expected_label	evidence_basis
+R1	Q4	negative	Chu 2025; BiFC partner preference; expectation transferred by named pair
+R1	S4	positive	Chu 2025; BiFC partner preference; expectation transferred by named pair
+V1	Q4	positive	Chu 2025; BiFC partner preference; expectation transferred by named pair
+V1	S4	negative	Chu 2025; BiFC partner preference; expectation transferred by named pair
+R4	Q1	unknown	Reciprocal cross-allele pair; exploratory
+R4	S1	unknown	Reciprocal cross-allele pair; exploratory
+V4	Q1	unknown	Reciprocal cross-allele pair; exploratory
+V4	S1	unknown	Reciprocal cross-allele pair; exploratory

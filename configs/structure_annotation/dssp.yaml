@@ -1,7 +1,7 @@
 stage: dssp
 inputs:
   af3_output_dirs:
-    - ../../data/af3/output/inference
+    - ../../data/af3/n_term_plus_homedomain/output/inference
 paths:
   structure_dir: ../../data/structure_annotation/dssp/structures
   temporary_dir: ../../data/structure_annotation/dssp/tmp

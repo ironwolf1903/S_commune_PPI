@@ -9,13 +9,14 @@ sbatch scripts/embeddings/analysis/plotting/run_plotting.sh --run pooled_native
 ```
 
 The shortcut requests 4 CPUs, 16 GB and one hour. Plot-only requires saved
-`clustering_complete.json`, pooled vectors and assignments. PCA/UMAP/t-SNE
+`RUN/metadata/clustering_complete.json`, pooled vectors and assignments. PCA/UMAP/t-SNE
 display coordinates are recalculated from those vectors as configured, not
 used to refit clusters. `plotting.py` supplies projection, palette and baseline
 helpers; `figures.py` renders figures; `pipeline.py` orchestrates current plots.
 
-PNG files go under `RUN/plots/`; exact display coordinates/settings go under
-`RUN/shards/HD_TYPE/visualizations/`. Only selected HD types get panels.
+PNG files go under `RUN/plots/`; exact display coordinate tables, arrays and
+settings go under matching `RUN/{tables,arrays,metadata}/shards/HD_TYPE/visualizations/`
+paths. Only selected HD types get panels.
 Biological and cluster views share coordinates and show short reference labels.
 Optional noise X markers and outlines improve visibility. Centroid stars are
 cluster-plot-only display-space means. PCA variance labels are reported;

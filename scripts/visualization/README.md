@@ -1,5 +1,57 @@
 # Allele visualizations
 
+## Blind Aβ pairwise sequence comparison
+
+`pairwise_cluster_differentiation.py` now selects membership solely from the
+curated predicted Aβ FASTA and the main Aβ reference FASTA under
+`data/sequences/`. Despite the retained historical filename, it does not read
+clustering assignments, cluster labels, noise labels, embeddings, or embedding
+analysis results. The singleton reference FASTA is not included.
+
+Every unordered pair is aligned with BLOSUM62 and affine gap costs.
+The sole TSV contains compact statistics; no alignment strings are saved and no
+identity or coverage filtering is applied. The two-panel plot shows all AbHD1
+and AbHD2 pairs in one background colour. Pairs joining two different reference
+labels are highlighted in a second colour. Alignment identity includes internal
+gap columns (and, in global mode, terminal gap columns);
+the coverage axis is residue-residue paired columns divided by the shorter
+selected sequence length.
+
+The default run compares the annotation-derived pre-homeodomain N-terminal
+sequences with **local** alignment. Combined with the displayed 90% identity and
+95% shorter-sequence paired-coverage cutoff, this is the closest diagnostic for
+the intended MMseqs clustering rule: short conserved fragments cannot pass the
+coverage requirement, while extensions of the longer sequence are not treated
+as contradictory evidence. This script remains an independent implementation,
+so final MMseqs assignments must still be audited from MMseqs output itself.
+
+Curated full-length FASTAs still define membership, and every member
+must have an exact non-empty N-terminal slice in the cached full-context ProtT5
+slice FASTA. This prevents stale slices or singleton-reference records from
+entering silently. The earlier full-length analysis remains independently
+runnable and is not overwritten.
+
+```bash
+sbatch scripts/visualization/run_ab_pairwise_cluster_differentiation.sh
+
+# Explicit modes:
+sbatch scripts/visualization/run_ab_pairwise_cluster_differentiation.sh pre_homeodomain
+sbatch scripts/visualization/run_ab_pairwise_cluster_differentiation.sh full_length
+
+# Override alignment mode when a direct comparison is wanted:
+sbatch scripts/visualization/run_ab_pairwise_cluster_differentiation.sh pre_homeodomain global
+```
+
+Outputs are deterministic under either
+`data/visualizations/sequences/matAb/pairwise_pre_homeodomain_local/` or
+`data/visualizations/sequences/matAb/pairwise_full_length/`:
+
+- `tables/ab_<scope>_<mode>_identity_coverage.tsv` — the sole summary TSV;
+- `plots/ab_<scope>_<mode>_identity_vs_coverage.png` — the blind figure;
+- `metadata/provenance.json` — exact FASTA checksums and scoring settings.
+
+## Aα allele visualizations
+
 These scripts consume allele-definition results; they do not change allele
 assignments or regenerate embeddings. The existing directory is singular:
 `scripts/visualization/`.

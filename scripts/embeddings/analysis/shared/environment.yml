@@ -13,5 +13,6 @@ dependencies:
   - umap-learn>=0.5.6
   - scikit-fuzzy>=0.4.2
   - matplotlib>=3.8
+  - networkx>=3.2
   - pytest>=8.0
   - pip

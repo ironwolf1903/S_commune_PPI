@@ -1,10 +1,10 @@
 stage: qc
 inputs:
   af3_output_dirs:
-    - ../../../data/af3/output/inference
+    - ../../../data/af3/full_length_references/output/inference
 paths:
-  table_dir: ../../../data/af3/qc/tables
-  plot_dir: ../../../data/af3/qc/plots
+  table_dir: ../../../data/af3/full_length_references/qc/tables
+  plot_dir: ../../../data/af3/full_length_references/qc/plots
 qc:
   low_plddt: 70
   very_low_plddt: 50
@@ -14,4 +14,4 @@ plots:
   dpi: 180
 logging:
   level: INFO
-  log_file: ../../../data/af3/logs/qc.log
+  log_file: ../../../data/af3/full_length_references/logs/qc.log

@@ -1,282 +1,145 @@
-# S. commune PPI workflows
+# Structural modelling and prediction of interactions between Mating Type A HD proteins of *Schizophyllum commune*
 
-## Homeodomain annotation and AF3 preprocessing
+## Introduction
 
-The HPC-oriented HD annotation package is `scripts/hd_annotation`. Its
-configuration, explicit per-HMM threshold model, AF3 clipping rules, commands,
-and outputs are documented in
-[`configs/hd_annotation/README_hd_pipeline.md`](configs/hd_annotation/README_hd_pipeline.md).
+The mating-type A locus of the split-gill mushroom *Schizophyllum commune* contains two subloci, Aα and Aβ. Each encodes homeodomain-related proteins that contribute to mating recognition and sexual development. At Aα, Y is the HD2 protein and Z is the HD1 protein. The Aα1 specificity carries Y1 alone. Aβ can carry several HD1 and HD2 genes, which makes the combination of genes in each sublocus especially important. [Genome and mating-type organisation](https://www.nature.com/articles/nbt.1643) · [Aα functional genetics](https://pmc.ncbi.nlm.nih.gov/articles/PMC49668/) · [Aβ characterisation](https://pmc.ncbi.nlm.nih.gov/articles/PMC12193891/)
 
-```bash
-python -m scripts.hd_annotation run \
-  --config configs/hd_annotation/hd_pipeline_config.yml \
-  --no-plots
-```
+This project builds a curated catalogue of the HD genes, groups proteins by their variable N-terminal regions, and uses that catalogue to model full-length proteins and protein pairs. The interaction analysis asks whether different partners use different residues in the region upstream of the homeodomain (pre-HD), where mating specificity has been mapped for Aα.
 
-The ready-to-edit Slurm launcher requires no arguments:
+## Reference expansion
 
-```bash
-sbatch run_hd_annotation.sh
-```
+The published HD references give reliable starting points, but they cover a limited part of the sequence diversity in the assemblies. This matters particularly at Aβ, where divergent proteins can align only partially to the original queries. We searched NCBI nr with 29 curated query records using BLASTP restricted to *S. commune* (taxon 5334). We applied sublocus-specific identity and coverage filters, removed redundant hits, checked HD1 and HD2 evidence with full-length HMMs, and clustered the retained sequences with MMseqs2 before export.
 
-## Protein embedding generation and analysis
+| BLASTP filter | Aα | Aβ |
+| --- | ---: | ---: |
+| Minimum identity | 75% | 60% |
+| Minimum query coverage | 90% | 70% |
+| Minimum subject coverage | 85% | 70% |
+| Maximum E-value | 1 × 10⁻⁵⁰ | 1 × 10⁻⁵⁰ |
 
-Generation accepts full-length proteins and can derive pre-homeodomain residue
-and pooled views using `embedding.slicing.hd_annotation_dir` in the generation
-YAML. ProtT5 processes each complete sequence once; derived vectors retain
-full-protein context. Analysis selects `defaults.embedding_view: full_length`
-or `pre_homeodomain` pooled vectors. The current generation includes
-all curated Aα/Aβ S. commune predictions and main reference sets (845 proteins,
-excluding singleton/context/archive files). See the
-[generation README](scripts/embeddings/generation/README.md) for cached CPU
-re-slicing, coordinate validation and output layout.
+The search yielded 748 raw alignment segments. After cleanup and biological filtering, 37 sequence groups passed and 36 were added to the Miniprot library (10 Aα and 26 Aβ). The full-length HMM cutoff was 1 × 10⁻²⁵. Auxiliary HMM warnings were retained for review. The added sequences have homology-based labels and expand the query evidence available to gene prediction. The original curated queries provide the votes for sublocus reassignment. [Reference expansion workflow](scripts/hd_reference_expansion/README.md)
 
-The embedding workflow is organized under `scripts/embeddings/`:
+![Aβ BLASTP hit identity and coverage by query](figures/reference_blast_a_beta.png)
 
-- `generation/embed.py` generates full-length residue/pooled ProtT5 embeddings
-  and annotation-derived pre-HD views from configured FASTAs.
-- `analysis/orchestration/run_analysis.sh` is the canonical CPU submitter; by default it
-  computes clusters/diagnostics and then plots them in the same job.
-- `analysis/shared/` contains configuration, loading, metadata,
-  dimensionality reduction, and statistics; it is not an executable stage.
-- `analysis/clustering/` contains reusable estimators and a pooled cluster-only
-  shortcut; `analysis/plotting/` contains reusable projection helpers and a
-  pooled plot-only shortcut. These are not mandatory separate job stages.
+*The Aβ search recovered hits across a range of sequence identities and coverage. The coverage filters help retain informative hits from this broader search.*
 
-The embedding workflow uses two YAMLs:
+![Full-length HD1 and HD2 HMM assignments](figures/reference_hmm_validation.png)
 
-- `configs/embeddings/embeddings.yaml`: FASTAs, reference status, model and
-  embedding output locations.
-- `configs/embeddings/analysis.yaml`: named pooled analyses,
-  clustering settings, shared defaults and 2D/3D visualization settings.
+*Full-length HMM evidence supports the HD-family assignments used for the expanded query set.*
 
-Pooled runs cluster native/PCA/UMAP vectors on CPUs. Alignment, vcMSA, residue-site
-distances, PCoA and GPU execution have been removed from embedding analysis;
-residue caches remain available to the separate tree pipeline and standalone
-visualizations. Clustering dimensions are independent of visualization dimensions.
+## Protein-guided gene prediction and manual curation
 
-```bash
-python scripts/embeddings/generation/embed.py \
-  --config configs/embeddings/embeddings.yaml
+1. **Prepare the genomic records.** Reuse the supplied repeat annotations to soft-mask the candidate regions.
+2. **Locate HD genes.** Align curated and expanded protein queries to each record with Miniprot. Select candidate neighbourhoods and use curated query support to resolve sublocus assignments where needed.
+3. **Predict gene structures.** Build AUGUSTUS hints from protein alignments and predict both strands of each complete soft-masked record with the Schco3 parameter set. Candidate boundaries and individual alignments remain visible in the diagnostic plots.
+4. **Validate and curate.** Assign the translated models using full-length HD1 and HD2 HMMs (E-value ≤ 1 × 10⁻⁵ in this run). Review component-domain evidence, genomic context, and discrepancies between the translated models and their protein hints.
 
-# All enabled analyses and PNG plots:
-sbatch scripts/embeddings/analysis/orchestration/run_analysis.sh
+The automated run selected **903 candidates** and retained **881 predictions** across 143 sample IDs (282 Aα and 599 Aβ). Manual review reconciled sublocus-instance labels and refined the protein catalogue using the alignments and locus plots. The curated predicted FASTAs contain **274 Aα and 542 Aβ proteins**. These curated sequences and the main reference sets feed the downstream analyses. [Gene prediction workflow](scripts/hd_gene_prediction/README.md) · [Homeodomain annotation](configs/hd_annotation/README.md)
 
-# Select one run or replot saved results:
-sbatch scripts/embeddings/analysis/orchestration/run_analysis.sh --run pooled_native
-sbatch scripts/embeddings/analysis/orchestration/run_analysis.sh --stage plot
-```
+![Example AUGUSTUS locus plot with Miniprot protein alignments](figures/augustus_locus_example.png)
 
-Outputs are grouped by run under `data/embeddings/analysis/`, with independent
-HD-class shards and plot folders. The previous inputs/clustering/plotting YAMLs
-have been retired. Detailed configuration, migration and scientific semantics
-are documented in `scripts/embeddings/analysis/shared/CONFIGURATION.md`.
-Start with the [embedding workflow guide](scripts/embeddings/README.md) or
-[analysis job/stage guide](scripts/embeddings/analysis/README.md) for execution
-order, commands, dependencies and the repository/output maps.
+*The local view places AUGUSTUS models and Miniprot hits on the same genomic coordinates. This Aα record has full-coverage extended Y and Z alignments supporting the HD2 and HD1 predictions. The same view was used to review discrepant models.*
 
-## Protein-guided AUGUSTUS HD prediction
+![AUGUSTUS prediction recovery across candidate intervals](figures/augustus_candidate_recovery.png)
 
-The authoritative computational pipeline is under
-`scripts/hd_gene_prediction/`: filtered Miniprot alignment, constrained
-candidates/neighborhoods with optional sublocus reassignment, minimal
-structural hints, and complete-record AUGUSTUS prediction followed by simple
-HMM assignment and validation. Stage 05 collapses final proteins by their
-authoritative selected genomic neighborhood, resolves ti/ai labels only for
-samples with multiple Aa or Ab instances, then renames and exports the Stage-04 FASTA.
-Each FASTA record is an independent sample/locus/contig work unit, including
-records from a multi-record FASTA.
+*The recovery plot shows supporting predictions for 297 of 297 selected Aα candidates and 604 of 606 Aβ candidates. Its denominator is the set of selected candidates.*
 
-Run the stages locally with their production YAML files, or submit the fixed
-argument-free Slurm wrappers in order:
+## Protein clustering and allele definition
 
-```bash
-sbatch scripts/hd_gene_prediction/01_miniprot/run_miniprot.sh
-sbatch scripts/hd_gene_prediction/02_candidates/run_candidates.sh
-sbatch scripts/hd_gene_prediction/03_hints/run_hints.sh
-sbatch scripts/hd_gene_prediction/04_prediction/run_prediction.sh
-sbatch scripts/hd_gene_prediction/05_rename_and_save/run_rename_and_save.sh
-```
+ProtT5 embeds each full-length protein first. The HD envelope from the annotation workflow then defines the pre-HD slice, and the residue embeddings within that slice are mean-pooled. HDBSCAN fits four independent groups in the native 1,024-dimensional space using Euclidean distance, excess-of-mass selection, and a minimum cluster size of five. We used min_samples of three at Aα and two at Aβ. The UMAP coordinates below are for display. [Embedding workflow](scripts/embeddings/README.md)
 
-Stages use `configs/hd_gene_prediction/stage_yamls/*.yaml` and one output root.
-The authoritative hierarchy is sample-centric:
+![UMAP display of the four native-space HD clustering fits](figures/prott5_clusters.png)
 
-```text
-hd_gene_prediction/
-├── pipeline_manifest.json
-├── manifests/{01_miniprot,02_candidates,03_hints,04_prediction,05_rename_and_save}.json
-├── logs/<stage>/
-├── summaries/
-├── final/
-└── samples/<sample>/<locus>/<contig_key>/
-    ├── contig_manifest.json
-    ├── 01_miniprot/
-    ├── 02_candidates/
-    ├── 03_hints/
-    └── 04_prediction/
-```
+*HD1 and HD2 are clustered independently within each sublocus. Cluster IDs describe protein sequence groups. Allele assignment combines those groups within each sublocus instance.*
 
-Manifests use schema `2.0` and layout `sample_centric_v1`; incompatible prior
-results are rejected during resume. There is one manifest per contig and no
-stage-level `records/` or `status/` tree. Detailed evidence stays beside its
-contig while final cross-sample reports live under `summaries/` and `final/`.
-Candidate/neighborhood windows are never extracted: AUGUSTUS receives the
-complete original record. Stage 03 emits only protein-supported `CDSpart`,
-optional exact `intron`, and optional strictly checked `start` features. Stage
-04 runs AUGUSTUS once per record (`strand: both` is one invocation), validates
-every candidate-overlapping transcript independently with the two full-length
-HD HMMs, and uses class-specific HMMs only as QC:
+### Aα clustering, allele assignment, and sequence alignment
 
-```text
-PI repeat annotations -> Stage 00 soft-masked copies
-Miniprot array -> collector -> candidates -> CDSpart + intron [+ start]
-         -> AUGUSTUS array -> collector -> locus plots
-         -> full-length HD1/HD2 assignment -> class-specific QC -> final proteins
-```
+The native-space fits recovered eight HD1 clusters and nine HD2 clusters with no noise assignments. The combination of HD1 and HD2 clusters within each curated sublocus instance gave **nine inferred Aα alleles across 153 instances**, consistent with the number of specificities mapped by Specht and colleagues. Five patterns match the available Aa1, Aa3, Aa4, Aa5, and Aa6 references. Four patterns have provisional labels. Aa1 accounts for the supported Y-only pattern. [Allele definition workflow](scripts/allele_definition/README.md)
 
-Stage 01 can recursively delete the complete generated contig root after
-successful processing when no alignment passes the configured filters; error
-and incomplete roots are retained. This is a storage-only toggle, and no
-filtered combined FASTA is written. No-hit and rejected-only scaffolds remain
-in the higher-level audit but do not become Stage-02 work units whether cleanup
-is enabled or disabled. Stage 02 can reassign each selected neighborhood by
-unique Schizophyllum `Aa*` versus `Ab*` query counts; outgroups never vote. Stage 03
-keeps the selected Miniprot structures auditable without custom priority bins.
-Stage 04 assigns `HD1`, `HD2`, or `HD_unk` only after each full-length HMM has
-passed its own threshold; exact valid-score ties remain unresolved. Auxiliary
-N-terminal/homeodomain evidence yields `PASS`, `PASS_WITH_WARNINGS`, or
-`UNRESOLVED` and never recreates a weighted selector. Each neighborhood also
-receives an AUGUSTUS-versus-Miniprot PNG under
-`data/hd_gene_prediction/qc/04_prediction/augustus_diagnostics/<sample>/`
-before cohort QC starts. Repeat masking
-reuses PI annotations without writing to their directory. Primary HD assignment
-can compare full-sequence bit scores or E-values. Submit stages explicitly;
-only compute arrays and their collectors have automatic dependencies. See
-`scripts/hd_gene_prediction/README.md` for the exact commands and revised HMM matrix.
-Miniprot and AUGUSTUS batching is controlled in their existing stage YAMLs by
-`array.work_units_per_task`, `array.max_concurrent_tasks`, and
-`array.workers_per_task`.
+![Number of curated instances supporting each assigned Aα allele](figures/aa_allele_support.png)
 
-### Optional NCBI reference expansion
+We aligned the pre-HD sequences separately for HD1 and HD2 with MAFFT. The displayed alignments are balanced at six sequences per represented allele so that a frequently sampled allele does not dominate the display or the consensus. The panels contain 48 HD1 sequences across eight alleles and 54 HD2 sequences across nine. [Alignment and visualisation workflow](scripts/visualization/README.md)
 
-An independent, three-stage workflow can build conservative Aa and Ab Miniprot
-library additions from taxon-limited NCBI `nr` BLASTP hits. Stage 01 retrieves
-hits and immediately creates row-based query/score/identity/coverage plots;
-Stage 02 performs cleanup, exact deduplication and HMM validation; Stage 03
-performs separate Aa/Ab MMseqs clustering, cross-locus review and export. Each
-stage has its own YAML, manifest, output directory, and directly submitted
-BioHPC sbatch wrapper. Its commands and storage policy are documented in
-[`scripts/hd_reference_expansion/README.md`](scripts/hd_reference_expansion/README.md).
+![Balanced pre-homeodomain sequence alignment for Aα HD1](figures/aa_hd1_pre_hd_msa.png)
 
-## Preliminary mating-type FASTA renaming
+![Balanced pre-homeodomain sequence alignment for Aα HD2](figures/aa_hd2_pre_hd_msa.png)
 
-`src/preprocessing/renaming/mating_type_fasta_renamer.py` combines predicted mating-type
-proteins and writes them separately by A-alpha and A-beta locus. The tab-separated
-lookup must contain `Strain_name` and `sample_accession` columns. Every non-empty
-mapping participates in lookup, including `SAMN...`, `SAMD...`, `GCA_...`, and
-other accession formats present in the table.
-Mappings not referenced by the supplied FASTA files are retained as reference
-data and do not produce errors or warnings.
+### Aβ clustering and MMseqs2 audit
 
-The header's `sample=` value may be an accession or, in older inputs, a strain
-name. Values are classified by exact lookup-table membership, not by prefix.
-Accessions are mapped to strains. Strain names are mapped back only when they
-have one accession; ambiguous mappings are errors (or skipped with
-`--skip-invalid`). Output identifiers are
-`Aax_HDx_pred_<source>_<gene>_<strain>_<sample>` or the corresponding `Abx...`
-form. `Aax`/`Abx` identify the A-alpha/A-beta locus with an unassigned allele,
-`HDx` is an unassigned HD1/HD2 type, and `pred` identifies a predicted protein.
+Aβ has more variable gene combinations. The initial HDBSCAN fits gave 19 HD1 clusters and 12 HD2 clusters, with five noise proteins in each family. We used MMseqs2 to audit the pre-HD sequences independently of their embedding distances. Passing alignments required at least **95% identity over 95% of the shorter sequence**. Cluster merges required at least two distinct supporting proteins and 20% member support on each side.
 
-```bash
-python3 src/preprocessing/renaming/mating_type_fasta_renamer.py \
-  --lookup-table data/preprocessing/strain_sample_lookup.tsv \
-  --input-fasta data/raw/run1.faa \
-  --input-fasta data/raw/run2.faa.gz \
-  --output-dir data/preprocessing/renamed_mating_types \
-  --write-report
-```
+Three supported HD1 cluster links reduced the HD1 count to 16. The single cross-cluster HD2 link did not meet the merge rule, so HD2 retained 12 clusters. Unique MMseqs2 support assigned three noise proteins per family to existing groups. Two proteins per family remained unassigned.
 
-Alternatively, edit the variables in
-`src/preprocessing/renaming/run_mating_type_fasta_renamer.sh`
-and run it with `bash` or submit it with `sbatch`. It accepts either its FASTA
-list file (one path per line) or the `INPUT_FASTAS` array.
+![MMseqs2 merge and noise-expansion audit for Aβ HD1](figures/ab_mmseqs_hd1.png)
 
-The outputs are `mat_Aa.renamed.faa`, `mat_Ab.renamed.faa`, and, when requested,
-`rename_report.tsv`. Report status `renamed` means the record was written,
-`duplicate_identical_skipped` means an identical later copy was omitted, and
-`invalid_skipped` records the reason a record was omitted under `--skip-invalid`.
-Every input record is validated before FASTA output files are opened. By default,
-all unknown or ambiguous sample values are grouped in one terminal error and no
-FASTA outputs are replaced. With `--write-report`, these failures are also
-written to `rename_validation_errors.tsv`. `--skip-invalid` instead writes valid
-records and includes every skipped record in `rename_report.tsv`.
+![MMseqs2 merge and noise-expansion audit for Aβ HD2](figures/ab_mmseqs_hd2.png)
 
-## Augustus mating-type HD extraction from GenBank
+We defined each Aβ allele by the set of HD1 and HD2 cluster assignments in its sublocus instance, retaining repeated copies. The audited catalogue assigned **147 of 152 instances** to **44 supported patterns**, three of which exactly match reference patterns. The five unresolved instances each retain at least one protein assigned to noise. The 41 provisional patterns describe sequence-based assignments and require independent evidence to establish mating specificity.
 
-`src/preprocessing/genbank/extract_augustus_mating_hd_proteins.py` extracts the
-selected Augustus-predicted A-alpha (`mat_Aa`) and A-beta (`mat_Ab`) mating-type
-HD proteins from Bart's GenBank annotations. The pipeline uses the GenBank
-`source` feature as the source of truth for `/strain` and `locus=mat_Aa` or
-`locus=mat_Ab`; filenames are diagnostic only.
+![Circular Aβ allele plot with links between gene slots that share an audited cluster](figures/ab_cluster_sharing.png)
 
-A CDS is written only when both filters pass: a CDS `/note` contains a
-case-insensitive `source=Augustus` field, and `/product` begins with `mating type
-protein HD1` or `mating type protein HD2`. This deliberately excludes miniprot
-CDS features, even if their product says HD1 or HD2, because this output is meant
-to represent Bart's selected Augustus calls.
+*Each group is an inferred Aβ allele. Gene slots are coloured by HD family. The 436 chords connect slots in different alleles that share a protein cluster. The outer bars count displayed links per slot. The same protein cluster can appear in several distinct allele patterns.*
 
-CDS coordinates are handled by Biopython, including `join(...)`,
-`complement(...)`, and `complement(join(...))`; the script calls
-`feature.extract(record.seq)` and never manually converts GenBank's 1-based
-inclusive coordinates. `/codon_start` and CDS-specific `/transl_table` are
-respected, otherwise genetic code 1 is used. If one or two nucleotides remain
-after `/codon_start` processing, those incomplete terminal nucleotides are
-removed from the 3-prime end of the strand-correct CDS before translation; this
-is the default dataset-specific correction for Bart's inspected gene models.
-Terminal stop codons are stripped from translated proteins, while internal stops
-are reported as validation errors unless `--skip-invalid-features` is supplied.
+## Full-length ESMFold2 monomers
 
-Output FASTA headers are:
+**Work in progress.** The current catalogue is prepared for full-length folding of **172 Aα and 351 Aβ monomers**, deduplicated by exact sequence within allele, HD family, and cluster. The production configuration uses one seed and one diffusion sample per protein, 20 folding loops, and 200 sampling steps. QC includes pLDDT and PAE, with an AlphaFold 3 comparison for corresponding full-length reference sequences available in both workflows.
 
-```text
-><gene> source=augustus sample=<strain> locus=<locus> hd_type=<HD1_or_HD2> strand=<+_or_->
-```
+The planned structure reports include Aα overlays by HD family and allele, Aβ overlays with separate panels for gene slots within each allele, and 20-residue sliding-window Cα RMSD. The secondary-structure comparison uses P-SEA assignments in the pre-HD region and reports low-confidence residues separately. The overlays and positional summaries use the annotated HD boundary after folding. [ESMFold2 workflow](scripts/esmfold2/README.md) · [Secondary-structure report script](scripts/visualization/plot_pre_hd_secondary_structure.py)
 
-The output FASTA files are `mat_Aa.faa` and `mat_Ab.faa`. With `--write-report`,
-the pipeline also writes `genbank_hd_extraction_report.tsv`,
-`genbank_file_summary.tsv`, and `strain_locus_recovery.tsv`. The recovery matrix
-uses `true`/`false` booleans and records strains where only A-alpha, only A-beta,
-both, or neither locus yielded qualifying proteins.
+## Full-length ESMFold2 multimers
 
-```bash
-python3 src/preprocessing/genbank/extract_augustus_mating_hd_proteins.py \
-  --input-dir data/raw/bart_mat_Aa_windows \
-  --input-dir data/raw/bart_mat_Ab_windows \
-  --recursive \
-  --output-dir data/preprocessing/augustus_mating_hd_proteins \
-  --write-report
-```
+### Literature tests
 
-For Slurm, edit `INPUT_DIRS`, `OUTPUT_DIR`, `OVERWRITE`, and `RECURSIVE` in
-`scripts/run_extract_augustus_mating_hd_proteins.sh`, then run:
+We modelled full-length reference and predicted variants of named literature pairs, then evaluated interchain contacts within the two pre-HD regions. The Aα panel covered Y4, Y5, Z4, and Z5, including same-family controls. The Aβ panel covered the characterised Ab1 and Ab4 proteins, including the reported R1–S4 and V1–Q4 combinations and their crossed comparisons. Literature expectations are kept in a reporting table and join the predicted pairs after inference. [Aα assay](https://pmc.ncbi.nlm.nih.gov/articles/PMC1208095/) · [Aβ assay](https://pmc.ncbi.nlm.nih.gov/articles/PMC12193891/) · [Literature panel workflow](scripts/esmfold2/README.md#aα-and-aβ-literature-tests)
 
-```bash
-bash scripts/run_extract_augustus_mating_hd_proteins.sh
-sbatch scripts/run_extract_augustus_mating_hd_proteins.sh
-```
+Arpeggio classified atom contacts in **946 Aα and 92 Aβ models**. The report retained contacts between residues with pLDDT ≥ 70 and PAE ≤ 10 Å in both directions. These thresholds define which predicted contacts enter this analysis.
 
-Biopython is required for GenBank parsing and CDS extraction.
+![Arpeggio contact types for the Ab1 and Ab4 literature panel](figures/ab_literature_contacts.png)
 
-## MMseqs2 mating-type clustering annotation
+*Each cell reports how many analysed variants showed a confident pre-HD contact of the indicated type.*
 
-The new clustering pipeline in `src/preprocessing/clustering/mmseqs_mating_type_cluster_annotator.py` is annotation-only: it reads one or more FASTA files, validates headers and sequences, parses both prediction-style and curated/reference-style mating-type headers, clusters A-alpha and A-beta proteins independently with MMseqs2, and writes deterministic cluster-assignment and gene-consistency TSVs. It never renames FASTA headers, assigns allele names, edits sequences, or writes final clustered FASTA files.
+### Y4 and Y5 contacts around Z4 and Z5
 
-It accepts repeated `--input-fasta` arguments and a one-path-per-line `--fasta-list` file. The parser supports the two required header families: new Augustus-style `Aax_`/`Abx_` predictions and curated `Aa<number>`/`Ab<number>` reference or candidate headers. The only required metadata for clustering are `locus` and `strain`; the pipeline preserves the full original header in the assignment TSV and uses the parsed strain to build per-strain gene-consistency summaries. A-alpha and A-beta are clustered independently; if one locus is absent from the combined inputs, only the present locus outputs are created and the log explicitly reports the skipped locus. The shell wrapper at `scripts/run_mmseqs_mating_type_clustering.sh` exposes the recommended MMseqs2 parameters and cluster-ID prefixes for easy tuning on Slurm or local runs.
+![Z4 pre-homeodomain contacts with Y4 and Y5](figures/aa_z4_contacts.png)
 
-```bash
-python3 src/preprocessing/clustering/mmseqs_mating_type_cluster_annotator.py \
-  --input-fasta data/raw/first.faa \
-  --input-fasta data/raw/second.faa \
-  --output-dir data/processed/mmseqs_mating_type_clusters \
-  --write-report
-```
+![Z5 pre-homeodomain contacts with Y4 and Y5](figures/aa_z5_contacts.png)
+
+*Edges show residue pairs supported by at least 80% of eligible models. Edge width scales with support, and edge colour shows the most frequent Arpeggio contact type. The central track marks Z residues contacted by one or both Y partners.*
+
+| Z reference | Recurring contacts with Y4 | Recurring contacts with Y5 | Z positions contacted by both |
+| --- | ---: | ---: | ---: |
+| Z4 | 33 | 55 | 17 |
+| Z5 | 51 | 41 | 19 |
+
+Asada and colleagues observed binding in vitro across full-length Y and Z combinations, with mating-type-dependent binding for the isolated N-terminal polypeptides they tested. Our full-length models also show recurring pre-HD contacts in same-allele pairs. The shared and partner-specific contacts suggest that **the positions and chemistry of the contacts** might distinguish recognition better than contact counts alone. These models generate hypotheses about the interface. An assay is needed to determine which contacts contribute to recognition or activation.
+
+The planned broader Aα comparison holds each Z variant fixed while comparing its same-allele Y partner with Y1, using Y5 as an additional comparator. A Y1-centred view will show whether the same Y1 residues recur across Z partners. This is a proposed analysis.
+
+## Repository guide
+
+| Workflow | Guide |
+| --- | --- |
+| BLASTP reference expansion | [scripts/hd_reference_expansion](scripts/hd_reference_expansion/README.md) |
+| Miniprot and AUGUSTUS prediction | [scripts/hd_gene_prediction](scripts/hd_gene_prediction/README.md) |
+| HD annotation and region boundaries | [configs/hd_annotation](configs/hd_annotation/README.md) |
+| Protein embeddings and clustering | [scripts/embeddings](scripts/embeddings/README.md) |
+| Allele assignment | [scripts/allele_definition](scripts/allele_definition/README.md) |
+| ESMFold2 folding and QC | [scripts/esmfold2](scripts/esmfold2/README.md) |
+| AlphaFold 3 reference modelling | [scripts/af3](scripts/af3/README.md) |
+| Representative figures | [figures](figures/) |
+
+HPC settings are in the workflow YAMLs under [configs](configs/). Raw inputs, complete outputs, and model weights are stored under the local data tree.
+
+## References
+
+- Ohm et al. (2010). [Genome sequence of the model mushroom *Schizophyllum commune*](https://doi.org/10.1038/nbt.1643).
+- Specht et al. (1994). [Mapping the heterogeneous DNA region that determines the nine Aα mating-type specificities](https://doi.org/10.1093/genetics/137.3.709).
+- Specht et al. (1992). [Functional analysis of the homeodomain-related proteins of the Aα locus of *Schizophyllum commune*](https://pmc.ncbi.nlm.nih.gov/articles/PMC49668/).
+- Asada et al. (1997). [*Schizophyllum commune* Aα mating-type proteins, Y and Z, form complexes in all combinations in vitro](https://pmc.ncbi.nlm.nih.gov/articles/PMC1208095/).
+- Robertson et al. (2002). [Evidence for interaction of *Schizophyllum commune* Y mating-type proteins in vivo](https://pmc.ncbi.nlm.nih.gov/articles/PMC1462057/).
+- Chu et al. (2025). [Characterization of homeodomain proteins at the Aβ sublocus in *Schizophyllum commune* and their role in sexual compatibility and development](https://pmc.ncbi.nlm.nih.gov/articles/PMC12193891/).
+- Li (2023). [Protein-to-genome alignment with Miniprot](https://doi.org/10.1093/bioinformatics/btad014). Stanke et al. (2008). [Evidence-guided gene finding with AUGUSTUS](https://doi.org/10.1093/bioinformatics/btn013).
+- Elnaggar et al. (2022). [ProtTrans](https://doi.org/10.1109/TPAMI.2021.3095381). McInnes et al. (2017). [HDBSCAN](https://doi.org/10.21105/joss.00205).
+- Steinegger and Söding (2017). [MMseqs2](https://doi.org/10.1038/nbt.3988). Katoh and Standley (2013). [MAFFT version 7](https://doi.org/10.1093/molbev/mst010).
+- Labesse et al. (1997). [P-SEA assignment of secondary structure from Cα traces](https://doi.org/10.1093/bioinformatics/13.3.291).
+- Biohub (2026). [Language Modeling Materializes a World Model of Protein Biology](https://biohub.ai/papers/esm_protein.pdf). Jubb et al. (2017). [Arpeggio](https://doi.org/10.1016/j.jmb.2016.12.004).

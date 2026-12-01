@@ -1,12 +1,12 @@
 inputs:
-  build_manifest: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/manifests/build_inputs_manifest.tsv
+  build_manifest: ../../../data/af3/full_length_references/manifests/build_inputs_manifest.tsv
 
 paths:
-  pipeline_output_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/output/data_pipeline
-  manifest_path: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/manifests/data_pipeline_manifest.tsv
-  model_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/model
-  temporary_batch_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/tmp/data_pipeline
-  per_target_log_dir: /dss/dsslegfs01/pr53da/pr53da-dss-0030/schizophyllum/demir/S_commune_PPI/data/af3/logs/data_pipeline
+  pipeline_output_dir: ../../../data/af3/full_length_references/output/data_pipeline
+  manifest_path: ../../../data/af3/full_length_references/manifests/data_pipeline_manifest.tsv
+  model_dir: ../../../data/af3/model
+  temporary_batch_dir: ../../../data/af3/full_length_references/tmp/data_pipeline
+  per_target_log_dir: ../../../data/af3/full_length_references/logs/data_pipeline
 
 alphafold3:
   database_dir: /dss/dssfs04/pn69za/pn69za-dss-0004/datasets/alphafold3

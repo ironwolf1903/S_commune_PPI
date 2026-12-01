@@ -16,7 +16,7 @@ fuzzy c-means. `pipeline.py` validates cached pooled inputs, fits the configured
 full-dimensional/native or reduced coordinates, deterministically numbers clusters,
 and writes assignments, matrices, centers, medoids and metrics.
 
-Output: `RUN/shards/HD_TYPE/clustering/cluster_assignments.tsv`.
+Output: `RUN/tables/shards/HD_TYPE/clustering/cluster_assignments.tsv`.
 Noise is retained as -1. Per-HD overrides are allowed only for per-HD partitioning.
 Display projections do not affect clustering. No sequence alignment, residue-site
 comparison or GPU kernel is invoked. See [../README.md](../README.md).

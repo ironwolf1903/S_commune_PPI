@@ -120,14 +120,17 @@ def panel_grid(count, dimensions=2):
     return figure, axes
 
 
-def save_projection(directory, metadata, coordinates, details):
-    directory.mkdir(parents=True, exist_ok=True)
+def save_projection(table_directory, array_directory, metadata_directory,
+                    metadata, coordinates, details):
+    """Save one display projection without mixing file formats."""
+    for directory in (table_directory, array_directory, metadata_directory):
+        directory.mkdir(parents=True, exist_ok=True)
     table = metadata[["protein_id", "dataset_name", "biological_class", "is_reference", "reference_label"]].copy()
     for i in range(coordinates.shape[1]):
         table[f"axis_{i + 1}"] = coordinates[:, i]
-    write_tsv(table, directory / "coordinates.tsv")
-    np.save(directory / "coordinates.npy", coordinates)
-    write_json(details, directory / "projection.json")
+    write_tsv(table, table_directory / "coordinates.tsv")
+    np.save(array_directory / "coordinates.npy", coordinates)
+    write_json(details, metadata_directory / "projection.json")
 
 
 def projection_variance_details(method, estimator=None):
@@ -156,20 +159,24 @@ def projection_axis_annotations(details, dimensions):
     return [f"{prefix}{i + 1}" for i in range(dimensions)], note
 
 
-def cluster_distance_heatmap_table(directory):
+def cluster_distance_heatmap_table(centroid_distances_path, coordinates_path,
+                                   coordinate_ids_path, assignments_path,
+                                   table_output_directory,
+                                   metadata_output_directory):
     """Derive a display table without altering the true centroid-distance matrix.
 
     Both statistics use the full saved Euclidean coordinate space. In particular,
     do not mix pooled cosine distances with Euclidean centroid gaps.
     """
-    directory = Path(directory)
-    table = pd.read_csv(directory / "centroid_distances.tsv", sep="\t", index_col=0)
+    table_output_directory = Path(table_output_directory)
+    metadata_output_directory = Path(metadata_output_directory)
+    table_output_directory.mkdir(parents=True, exist_ok=True)
+    metadata_output_directory.mkdir(parents=True, exist_ok=True)
+    table = pd.read_csv(centroid_distances_path, sep="\t", index_col=0)
     if not table.empty:
-        shard = directory.parent
-        space = shard / "space"
-        coordinates = np.load(space / "coordinates.npy")
-        ids = pd.read_csv(space / "coordinates.tsv", sep="\t", usecols=["protein_id"]).protein_id
-        assignments = pd.read_csv(directory / "cluster_assignments.tsv", sep="\t").set_index("protein_id")
+        coordinates = np.load(coordinates_path)
+        ids = pd.read_csv(coordinate_ids_path, sep="\t", usecols=["protein_id"]).protein_id
+        assignments = pd.read_csv(assignments_path, sep="\t").set_index("protein_id")
         if len(ids) != len(coordinates) or ids.duplicated().any() or assignments.index.duplicated().any():
             raise ValueError("Heatmap coordinate IDs are inconsistent")
         labels = pd.to_numeric(assignments.loc[ids, "cluster_label"], errors="raise").to_numpy()
@@ -188,14 +195,14 @@ def cluster_distance_heatmap_table(directory):
     else:
         rows = []
     columns = ["cluster_label", "proteins", "pairs", "mean_pairwise_euclidean_distance"]
-    write_tsv(pd.DataFrame(rows, columns=columns), directory / "within_cluster_distances.tsv")
-    write_tsv(table.reset_index(), directory / "cluster_distance_heatmap.tsv")
+    write_tsv(pd.DataFrame(rows, columns=columns), table_output_directory / "within_cluster_distances.tsv")
+    write_tsv(table.reset_index(), table_output_directory / "cluster_distance_heatmap.tsv")
     write_json({"diagonal": "mean Euclidean distance over distinct unordered within-cluster protein pairs",
                 "off_diagonal": "Euclidean distance between cluster centroids",
                 "geometry": "all saved coordinate dimensions; not the 2D/3D visualization",
                 "singleton_diagonal": "undefined (NaN)", "noise": "excluded",
                 "note": "Display summary only, not a distance matrix for clustering. Original centroid_distances.tsv is unchanged."},
-               directory / "cluster_distance_heatmap.json")
+               metadata_output_directory / "cluster_distance_heatmap.json")
     return table
 
 
@@ -260,9 +267,10 @@ def scatter_groups(axis, view, categories, colors, labels, config, coloring):
             text.set_path_effects([path_effects.withStroke(linewidth=2.5, foreground="white")])
 
 
-def render_panels(items, directory, config, title, dimensions):
+def render_panels(items, directory, metadata_directory, config, title, dimensions):
     plt.rcParams["font.family"] = config.get("font_family", "DejaVu Sans")
     directory.mkdir(parents=True, exist_ok=True)
+    metadata_directory.mkdir(parents=True, exist_ok=True)
     if config.get("show_centroids", True):
         for item in items:
             labels = np.asarray(item["labels"])
@@ -272,7 +280,7 @@ def render_panels(items, directory, config, title, dimensions):
                 rows.append({"cluster": f"C{label + 1}", "proteins": int(mask.sum()),
                     **{f"axis_{i + 1}": value for i, value in enumerate(item["view"][mask].mean(axis=0))}})
             write_tsv(pd.DataFrame(rows, columns=["cluster", "proteins", *[f"axis_{i+1}" for i in range(dimensions)]]),
-                      directory / f"{item['name']}_display_centroids.tsv")
+                      item["projection_table_directory"] / "display_centroids.tsv")
     biological_colors = _category_colors(["Aa HD1", "Aa HD2", "Ab HD1", "Ab HD2"])
     for coloring in ("biological", "clusters"):
         overview_dimensions = min(dimensions, 3)
@@ -307,14 +315,17 @@ def render_panels(items, directory, config, title, dimensions):
         figure.savefig(directory / f"{coloring}.png", dpi=config["dpi"], bbox_inches="tight", facecolor="white")
         plt.close(figure)
     write_json({"dimensions": dimensions, "overview_dimensions": min(dimensions, 3),
-                "shards": [x["name"] for x in items], "settings": config}, directory / "plot_config.json")
+                "shards": [x["name"] for x in items], "settings": config},
+               metadata_directory / "plot_config.json")
 
 
-def render_consecutive_panels(items, directory, config, title):
+def render_consecutive_panels(items, directory, metadata_directory, config, title):
     """Adjacent-axis panels (1-2, 2-3, ...) from one saved projection fit."""
     pair_directory = Path(directory) / "per_hd_type"
+    pair_metadata_directory = Path(metadata_directory) / "per_hd_type"
     plt.rcParams["font.family"] = config.get("font_family", "DejaVu Sans")
     pair_directory.mkdir(parents=True, exist_ok=True)
+    pair_metadata_directory.mkdir(parents=True, exist_ok=True)
     biological_colors = _category_colors(["Aa HD1", "Aa HD2", "Ab HD1", "Ab HD2"])
     files = []
     dimensions = items[0]["view"].shape[1]
@@ -380,7 +391,7 @@ def render_consecutive_panels(items, directory, config, title):
             "files": files,
             "settings": config,
         },
-        pair_directory / "plot_config.json",
+        pair_metadata_directory / "plot_config.json",
     )
 
 

@@ -6,6 +6,21 @@ not contain an allele-to-cluster lookup: known signatures are reconstructed on
 every run by exactly joining the curated reference proteins in `sources.tsv`
 to their `cluster_assignments.tsv` files.
 
+## Software layout
+
+The folder exposes only two stable entry points: `define_alleles.py` for Python
+execution/imports and `run_allele_definition.sh` for Slurm. Implementation is
+split beneath `allele_definition/`:
+
+- `pipeline.py`: input validation, allele assignment, tables, and orchestration;
+- `pattern_plots.py`: Christofides ordering and circular/chord diagnostics;
+- `distance_qc.py`: embedding-centroid distance summaries and plots;
+- `common.py`: shared errors, natural sorting, and output routing.
+
+This README is the single documentation source; internal modules intentionally
+have no separate READMEs. Thin compatibility facades preserve the existing
+commands and downstream imports.
+
 ## Biological model
 
 `sources.tsv` is the authoritative reference mapping. Its `Protein_header` is
@@ -85,12 +100,21 @@ pattern_plot:
   enabled: true
   subloci: [mat_Ab]
   show_cluster_ids: true
-  edge_alpha: 0.55
-  edge_linewidth: 1.8
-  edge_outward_arrows: true
-  edge_arrow_size: 14.0
-  edge_endpoint_gap: 16.0
-  edge_mode: bundled
+  edge_alpha: 1.0
+  edge_linewidth: 1.35
+  edge_midpoint_linewidth: 0.24
+  edge_curve_segments: 48
+  edge_inward_pull: 0.22
+  edge_mode: all_pairs
+  gene_track_inner_radius: 0.91
+  gene_track_height: 0.095
+  allele_sector_gap: 0.18
+  connectivity_bar_max_height: 0.075
+
+pattern_companion_plots:
+  enabled: true
+  subloci: [mat_Ab]
+  ego_top_n: 6
 
 cluster_naming:
   prefixes:
@@ -139,13 +163,21 @@ Fields:
 - `output.write_sublocus_fastas`: write one assigned-only FASTA per selected
   sublocus. This is enabled in the current Aa-only production YAML.
 - `output.plot_formats`: plot formats (`png` and/or `pdf`).
-- `pattern_plot`: select circular allele-pattern plots, whether box labels show
-  cluster IDs, the transparency and width of shared-cluster links, and
-  `bundled` versus `all_pairs` display. HD1 links are blue and HD2 links are
-  orange. `edge_arrow_size` controls the two outward arrowheads and
-  `edge_endpoint_gap` keeps them clear of the boxes. Bundling draws a
-  deterministic connected chain per cluster to avoid an O(n²) hairball; the
-  TSV always retains every pair.
+- `pattern_plot`: controls the single-track chord catalogue. Each allele sector
+  contains adjacent annular HD1/HD2 gene strips rather than stacked radial
+  boxes, so inward links never traverse another gene-node row. The small outer
+  bar is square-root-scaled unique-strain support. Christofides ordering always
+  uses `1 - balanced Jaccard`, with HD1 and HD2 weighted equally; this is a
+  visual ordering, not a phylogeny or allele reassignment. `all_pairs` draws
+  every auditable row from `shared_cluster_edges.tsv`, whereas `bundled` draws
+  one connected chain per shared cluster. Chords remain opaque and taper from
+  `edge_linewidth` at both nodes to `edge_midpoint_linewidth` centrally.
+  `edge_inward_pull` controls central curvature; the node track, sector gap and
+  maximum support-bar height have explicit geometric settings.
+- `pattern_companion_plots`: optionally render cluster prevalence, the complete
+  balanced-Jaccard matrix, an allele–cluster incidence graph, and the most
+  prevalent cluster-centred ego subgraphs. `ego_top_n` selects how many cluster
+  ego panels are shown.
 - `cluster_naming`: collision-proof friendly namespaces for independent fits.
 - `allele_assignment.require_complete_signature`: when true, an instance
   lacking HD1 or HD2 stays unresolved; when false it may receive a provisional
@@ -251,14 +283,29 @@ using this layout.
   and strain counts.
 - `allele_assignment.tsv`: protein-level original-to-renamed ID map.
 - `gene_numbering.tsv`: stable mapping from each HD-family cluster occurrence
-  to a gene slot (`HD1-1`, `HD1-2`, `HD2-1`, ...), with strain support.
+  to a gene slot (`HD1-1`, `HD1-2`, `HD2-1`, ...), with strain support,
+  reference-anchor provenance, and the reference gene/header supporting each
+  anchored slot.
 - `allele_gene_patterns.tsv`: one numbered gene box per allele pattern and
   cluster component.
 - `shared_cluster_edges.tsv`: auditable pairs of allele gene boxes connected
   because they share the same HD-family embedding cluster.
-- `matAb_cluster_sharing_circle.png`: radial Aβ allele catalogue. Allele names
-  sit outside their numbered HD1/HD2 boxes; curved bundled links join boxes
-  sharing a cluster. The title reports allele and displayed-link counts. PDF is optional.
+- `matAb_cluster_sharing_circle.png`: single-track Aβ chord catalogue.
+  Adjacent blue/orange strips encode the observed genes per allele, small outer
+  bars encode each gene's incident shared-cluster chord count, and inward
+  chords connect matching HD-family clusters. Plot labels compact novel names
+  such as `AbNOVEL004` to `AbN4` without changing the stored allele assignment.
+  The title reports true and displayed edge counts and their
+  reduction; with production `all_pairs`, all 516 current relationships are
+  shown. PDF is optional.
+- `matAb_cluster_prevalence.png`: HD1/HD2 cluster breadth across allele patterns
+  and prevalence across strains, with explicit denominators.
+- `matAb_balanced_jaccard_heatmap.png`: complete pairwise allele-pattern
+  similarity matrix in the same Christofides order used by the circle.
+- `matAb_allele_cluster_bipartite.png`: full allele-pattern–cluster incidence
+  graph, retaining every observed component membership.
+- `matAb_cluster_ego_subgraphs.png`: cluster-centred views of the most widely
+  reused HD components and the allele patterns containing each one.
 - `validation_issues.tsv`: all reported join, class, noise, duplicate, and
   collision issues with their blocking status.
 - `allele_assigned_all.faa`: optional combined assigned FASTA.
@@ -275,16 +322,21 @@ the failure summary are written, but assigned FASTAs are withheld.
 
 ### Stable HD gene numbering
 
-Gene numbers are inferred from cluster co-occurrence rather than FASTA order or
-strain-specific prediction order. Within each sublocus and HD family, every
-cluster occurrence is a graph node. Nodes observed together in one assigned
-allele pattern are connected and must receive different slots. Deterministic
-greedy graph colouring assigns the smallest available slot. Consequently, a
-cluster assigned `HD1-2` keeps that label in every strain, while alternative
-clusters that never coexist may reuse `HD1-2`. Repeated copies of the same
-cluster are represented as separate occurrences and cannot receive one slot.
-The complete mapping is saved, so any change caused by a future clustering run
-is visible rather than silently inferred from gene order.
+Gene numbers are reference-aware and never depend on FASTA order or
+strain-specific prediction order. A curated suffix such as `HD1.2` supplies
+that reference cluster's preferred slot; an unsuffixed reference family with
+one named gene supplies slot 1. Exact known-reference allele patterns retain
+all published slots. Slots are otherwise assigned per allele pattern because
+the same published position can occur twice in recombinant/composite A-beta
+patterns (for example, Q-like clusters from different reference alleles can
+co-occur). Novel patterns retain every non-conflicting reference preference;
+only a colliding preference is deterministically moved to the smallest free
+slot. This guarantees unique family numbering within an allele and identical
+numbering in every strain carrying that pattern without falsely treating a
+reference allele's local suffix as a universal orthology label. Repeated copies
+of one cluster are separate occurrences and cannot receive one slot. The full
+allele-pattern mapping, anchor provenance, and any displaced preferences are
+saved for auditability.
 
 ## Allele-centroid distance QC
 

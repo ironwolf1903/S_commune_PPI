@@ -6,12 +6,14 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from ..common import digest, file_sha, load_manifest, save_json
-from ..structures import read_structure
+from ..common import digest, file_sha, load_manifest, save_json, target_directory
+from ..structures import read_chains
 
 
 def folding_signature(config, sequence_sha256, seed):
     model = {key: value for key, value in config["model"].items() if key not in {"directory", "seeds"}}
+    if model.get("esmc_transformer_engine") is None:
+        model.pop("esmc_transformer_engine", None)
     return digest({"model": model, "sequence_sha256": sequence_sha256, "seed": seed})
 
 
@@ -35,7 +37,7 @@ def reuse_predictions(manifest, root, targets):
                         capture_index.setdefault(target["sequence_sha256"],
                                                  cache_directory(previous_run, target))
                     for seed in old["config"]["model"]["seeds"]:
-                        sample = previous_run / "predictions" / target["target_key"] / f"seed_{seed}"
+                        sample = target_directory(previous_run, target) / f"seed_{seed}"
                         if valid_sample(sample, sample_fingerprint(old, target, seed)):
                             key = folding_signature(old["config"], target["sequence_sha256"], seed)
                             index.setdefault(key, (sample, old["fingerprint"]))
@@ -50,14 +52,17 @@ def reuse_predictions(manifest, root, targets):
             with np.load(source / "layer60.npz", allow_pickle=False) as saved:
                 save_capture(root, target, manifest["config"], saved["embeddings"], source=str(source))
         for seed in manifest["config"]["model"]["seeds"]:
-            destination = root / "predictions" / target["target_key"] / f"seed_{seed}"
+            destination = target_directory(root, target) / f"seed_{seed}"
             if valid_sample(destination, sample_fingerprint(manifest, target, seed)):
                 continue
             key = folding_signature(manifest["config"], target["sequence_sha256"], seed)
             if key not in index:
                 continue
             source, old_fingerprint = index[key]
-            if read_structure((source / "model.cif").read_text())[0] != target["sequence"]:
+            observed = [(c[0], c[1]) for c in read_chains((source / "model.cif").read_text())]
+            expected = [(c["chain_id"], c["sequence"]) for c in target.get(
+                "chains", [{"chain_id": "A", "sequence": target["sequence"]}])]
+            if observed != expected:
                 raise ValueError(f"Reusable structure sequence mismatch: {source}")
             destination.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=destination) as temporary:

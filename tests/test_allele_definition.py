@@ -393,8 +393,33 @@ def test_new_sublocus_alert_support_and_plot_outputs_exist(completed_run: Path) 
     assert not (ALLELES.output_path(completed_run, "allele_support.png")).exists()
     assert (ALLELES.output_path(completed_run, "matAb_cluster_sharing_circle.png")).is_file()
     assert (ALLELES.output_path(completed_run, "matAb_cluster_sharing_circle.pdf")).is_file()
+    for stem in (
+        "cluster_prevalence", "balanced_jaccard_heatmap",
+        "allele_cluster_bipartite", "cluster_ego_subgraphs",
+    ):
+        assert (ALLELES.output_path(completed_run, f"matAb_{stem}.png")).is_file()
+        assert (ALLELES.output_path(completed_run, f"matAb_{stem}.pdf")).is_file()
     assert read_tsv(ALLELES.output_path(completed_run, "gene_numbering.tsv"))
     assert read_tsv(ALLELES.output_path(completed_run, "allele_gene_patterns.tsv"))
+
+
+def test_balanced_jaccard_and_christofides_order_are_deterministic() -> None:
+    left = {"HD1": {"H1"}, "HD2": {"H2a", "H2b", "H2c"}}
+    right = {"HD1": {"H1"}, "HD2": {"H2a"}}
+    # HD1 contributes 1 and HD2 contributes 1/3, with equal family weight.
+    assert ALLELES._balanced_jaccard(left, right) == pytest.approx(2 / 3)
+    rows = [
+        {"assigned_allele": "Ab1", "hd_type": "HD1", "cluster_label": "H1"},
+        {"assigned_allele": "Ab1", "hd_type": "HD2", "cluster_label": "H2a"},
+        {"assigned_allele": "Ab2", "hd_type": "HD1", "cluster_label": "H1"},
+        {"assigned_allele": "Ab2", "hd_type": "HD2", "cluster_label": "H2b"},
+        {"assigned_allele": "Ab3", "hd_type": "HD1", "cluster_label": "H3"},
+        {"assigned_allele": "Ab3", "hd_type": "HD2", "cluster_label": "H2b"},
+    ]
+    first = ALLELES._circular_allele_order(rows)
+    assert first == ALLELES._circular_allele_order(rows)
+    assert first[0] == "Ab1"
+    assert set(first) == {"Ab1", "Ab2", "Ab3"}
 
 
 def test_cluster_cooccurrence_assigns_stable_gene_slots_across_strains():

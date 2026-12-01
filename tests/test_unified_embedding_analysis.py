@@ -30,8 +30,12 @@ def unified_toy(tmp_path, dimensions=3, partition="per_hd_type"):
         handle.create_dataset("embeddings", data=rng.normal(size=(len(ids), 4)))
         handle.create_dataset("protein_ids", data=np.array(ids, dtype=object), dtype=h5py.string_dtype())
     generation_path = tmp_path / "generation.yaml"
-    generation_path.write_text(yaml.safe_dump({"embedding": {"inputs": {
-        "toy": {"fasta": str(fasta), "output_dir": str(directory), "reference": True}}}}))
+    generation_path.write_text(yaml.safe_dump({"embedding": {
+        "model": {"backend": "prott5", "cache_name": "prott5"},
+        "inputs": {
+            "toy": {"fasta": str(fasta), "output_dir": str(directory), "reference": True},
+        },
+    }}))
     raw = {"embedding_config": str(generation_path), "output_dir": str(tmp_path / "analysis"),
            "defaults": {"partition": partition, "hd_types": ["AaHD1", "AbHD2"],
                         "clustering": {"method": "hdbscan", "min_cluster_size": 2, "min_samples": 2}},
@@ -48,26 +52,34 @@ def test_pooled_end_to_end_without_residue_or_alignment_dependencies(tmp_path, d
     config = load_config(unified_toy(tmp_path, dimensions, partition))
     run(config)
     root = Path(config["output_dir"]) / "pooled"
-    assert (root / "clustering_complete.json").is_file()
-    assert (root / "plotting_complete.json").is_file()
+    assert (root / "metadata/clustering_complete.json").is_file()
+    assert (root / "metadata/plotting_complete.json").is_file()
     assert list(root.rglob("*.png"))
     assert not list(root.rglob("*.pdf"))
     assert not list(root.rglob("alignment"))
     assert not list(root.rglob("pcoa"))
-    provenance = json.loads((root / "provenance.json").read_text())
+    provenance = json.loads((root / "metadata/provenance.json").read_text())
     assert "faiss" not in provenance
     assert "torch" not in provenance["packages"]
-    for projection in root.glob("shards/*/visualizations/*/coordinates.npy"):
+    for projection in root.glob("arrays/shards/*/visualizations/*/coordinates.npy"):
         assert np.load(projection).shape[1] == dimensions
-    for assignments in root.glob("shards/*/clustering/cluster_assignments.tsv"):
+    for assignments in root.glob("tables/shards/*/clustering/cluster_assignments.tsv"):
         table = pd.read_csv(assignments, sep="\t")
         assert set(table.instance) == {"ti1"}
         assert table.is_reference.all()
     from scripts.embeddings.analysis.clustering.pipeline import sha256
-    assignment_path = next(root.glob("shards/*/clustering/cluster_assignments.tsv"))
+    assignment_path = next(root.glob("tables/shards/*/clustering/cluster_assignments.tsv"))
     before = sha256(assignment_path)
     run(config, "plot", ["pooled"])
     assert sha256(assignment_path) == before
+    assert not list((root / "tables").rglob("*.json"))
+    assert not list((root / "tables").rglob("*.npy"))
+    assert not list((root / "arrays").rglob("*.tsv"))
+    assert not list((root / "arrays").rglob("*.json"))
+    assert not list((root / "metadata").rglob("*.tsv"))
+    assert not list((root / "metadata").rglob("*.npy"))
+    assert not list((root / "plots").rglob("*.tsv"))
+    assert not list((root / "plots").rglob("*.json"))
 
 
 @pytest.mark.parametrize("bad", ["residue_defaults", "representation", "alignment", "pcoa", "dimensions", "extra_key", "gpu_workers"])
@@ -104,7 +116,7 @@ def test_preserves_user_settings_and_separates_fit_from_display(monkeypatch, bac
         return filename, root
     monkeypatch.setattr(config_module, "load_yaml", selected_model)
     config = load_config(Path(__file__).parents[1] / "configs/embeddings/analysis.yaml")
-    assert set(config["runs"]) == {"pooled_native"}
+    assert set(config["runs"]) == {"pooled_native", "mixed_context_native"}
     pooled = config["runs"]["pooled_native"]
     assert pooled["clustering"]["algorithm"]["metric"] == ("euclidean" if backend == "prott5" else "cosine")
     assert pooled["clustering"]["algorithm"]["cluster_selection_epsilon"] == 0.0
@@ -119,6 +131,10 @@ def test_preserves_user_settings_and_separates_fit_from_display(monkeypatch, bac
     assert pooled["embedding_view"] == "pre_homeodomain"
     assert pooled["visualizations"]["pca"]["dimensions"] == 3
     assert pooled["visualizations"]["umap"]["dimensions"] == 2
+    assert config["runs"]["mixed_context_native"]["embedding_view"] == {
+        "AaHD1": "pre_homeodomain", "AaHD2": "pre_homeodomain",
+        "AbHD1": "full_length", "AbHD2": "full_length",
+    }
 
 
 def test_tsne_three_dimensions_supported():
@@ -218,11 +234,12 @@ def test_pca_pair_panels_are_per_hd_type_and_reuse_axis_variance(tmp_path):
         "point_outlines": True, "reference_labels": True,
         "reference_font_size": 8, "dpi": 50,
     }
-    render_consecutive_panels([item], tmp_path, config, "test PCA")
+    metadata_dir = tmp_path / "metadata"
+    render_consecutive_panels([item], tmp_path, metadata_dir, config, "test PCA")
     pair_dir = tmp_path / "per_hd_type"
     assert (pair_dir / "AaHD1_biological.png").is_file()
     assert (pair_dir / "AaHD1_clusters.png").is_file()
-    details = json.loads((pair_dir / "plot_config.json").read_text())
+    details = json.loads((metadata_dir / "per_hd_type/plot_config.json").read_text())
     assert details["axis_pairs"] == [[1, 2], [2, 3]]
     assert details["shards"] == ["AaHD1"]
 
@@ -231,14 +248,19 @@ def test_four_axes_use_consecutive_pairs_and_first_three_overview(tmp_path):
     from scripts.embeddings.analysis.plotting.figures import render_panels, render_consecutive_panels
     metadata = pd.DataFrame({"protein_id": ["p1", "p2", "p3"], "biological_class": ["Aa HD1"] * 3,
                              "is_reference": False, "reference_label": ""})
+    table_dir = tmp_path / "tables"
+    table_dir.mkdir()
     item = dict(name="AaHD1", metadata=metadata, labels=np.array([0, 0, -1]),
-                view=np.arange(12).reshape(3, 4), axis_labels=[f"Axis {i}" for i in range(1, 5)])
+                view=np.arange(12).reshape(3, 4), axis_labels=[f"Axis {i}" for i in range(1, 5)],
+                projection_table_directory=table_dir)
     config = dict(point_outlines=True, reference_labels=False, show_centroids=True, dpi=30)
-    render_panels([item], tmp_path, config, "4-axis test", 4)
-    render_consecutive_panels([item], tmp_path, config, "4-axis test")
-    details = json.loads((tmp_path / "per_hd_type/plot_config.json").read_text())
+    metadata_dir = tmp_path / "metadata"
+    render_panels([item], tmp_path, metadata_dir, config, "4-axis test", 4)
+    render_consecutive_panels([item], tmp_path, metadata_dir, config, "4-axis test")
+    details = json.loads((metadata_dir / "per_hd_type/plot_config.json").read_text())
     assert details["axis_pairs"] == [[1, 2], [2, 3], [3, 4]]
     assert (tmp_path / "biological.png").exists()
+    assert (table_dir / "display_centroids.tsv").exists()
 
 
 @pytest.mark.parametrize("method", ["pca", "umap", "tsne"])
@@ -337,27 +359,34 @@ def test_centroid_heatmap_labels_every_cell_without_rounding_small_values_to_zer
 
 def test_heatmap_diagonal_uses_full_geometry_and_preserves_centroid_matrix(tmp_path):
     from scripts.embeddings.analysis.plotting.figures import cluster_distance_heatmap_table
-    directory = tmp_path / "clustering"
-    directory.mkdir()
-    coordinate_dir = tmp_path / "space"
-    coordinate_dir.mkdir()
+    table_directory = tmp_path / "tables/clustering"
+    table_directory.mkdir(parents=True)
+    array_directory = tmp_path / "arrays/space"
+    array_directory.mkdir(parents=True)
+    metadata_directory = tmp_path / "metadata/clustering"
     coordinates = np.array([[0, 0, 0, 0], [0, 0, 0, 4], [10, 0, 0, 0], [99, 99, 99, 99]])
-    np.save(coordinate_dir / "coordinates.npy", coordinates)
-    pd.DataFrame({"protein_id": ["a", "b", "c", "noise"]}).to_csv(coordinate_dir / "coordinates.tsv", sep="\t", index=False)
+    np.save(array_directory / "coordinates.npy", coordinates)
+    coordinate_ids = tmp_path / "tables/space/coordinates.tsv"
+    coordinate_ids.parent.mkdir(parents=True)
+    pd.DataFrame({"protein_id": ["a", "b", "c", "noise"]}).to_csv(coordinate_ids, sep="\t", index=False)
     # Deliberately reorder assignments to test the ID-based join.
     pd.DataFrame({"protein_id": ["c", "noise", "b", "a"], "cluster_label": [1, -1, 0, 0]}).to_csv(
-        directory / "cluster_assignments.tsv", sep="\t", index=False)
+        table_directory / "cluster_assignments.tsv", sep="\t", index=False)
     original = pd.DataFrame([[0, np.sqrt(104)], [np.sqrt(104), 0]], index=pd.Index([0, 1], name="protein_id"), columns=["0", "1"])
-    path = directory / "centroid_distances.tsv"
+    path = table_directory / "centroid_distances.tsv"
     original.to_csv(path, sep="\t")
     before = path.read_bytes()
-    table = cluster_distance_heatmap_table(directory)
+    table = cluster_distance_heatmap_table(
+        path, array_directory / "coordinates.npy", coordinate_ids,
+        table_directory / "cluster_assignments.tsv", table_directory,
+        metadata_directory,
+    )
     assert table.iloc[0, 0] == pytest.approx(4)  # not mean radius 2, nor zero in first 3 axes
     assert np.isnan(table.iloc[1, 1])  # singleton: no pair exists
     assert table.iloc[0, 1] == table.iloc[1, 0] == pytest.approx(np.sqrt(104))
     assert path.read_bytes() == before
-    summary = pd.read_csv(directory / "within_cluster_distances.tsv", sep="\t")
+    summary = pd.read_csv(table_directory / "within_cluster_distances.tsv", sep="\t")
     assert summary.pairs.tolist() == [1, 0]
     assert summary.proteins.tolist() == [2, 1]
-    assert (directory / "cluster_distance_heatmap.tsv").is_file()
-    assert (directory / "cluster_distance_heatmap.json").is_file()
+    assert (table_directory / "cluster_distance_heatmap.tsv").is_file()
+    assert (metadata_directory / "cluster_distance_heatmap.json").is_file()

@@ -1,31 +1,81 @@
-# All paths are relative to this YAML. First run: labelled A-alpha references.
-# To add predictions, add their FASTA with source: predicted; Aax/Abx are excluded.
+# Named, independently prepared runs. Paths relative to YAML.
+runs:
+  Aa_monomer:
+    mode: monomer
+    subloci: [Aa]
+    pairs_tsv: null
+  Ab_monomer:
+    mode: monomer
+    subloci: [Ab]
+    pairs_tsv: null
+  Aa_literature_test:
+    mode: multimer
+    subloci: [Aa]
+    pairs_tsv: null
+    literature_test:
+      classes_tsv: literature/Aa.tsv
+      matrix_order: [Y4, Y5, Z5, Z4]
+      targets_per_task: 28
+      time: "1-12:00:00"
+  Ab_literature_test:
+    mode: multimer
+    subloci: [Ab]
+    pairs_tsv: null
+    literature_test:
+      classes_tsv: literature/Ab.tsv
+      matrix_order: [Q1, S1, R1, V1, Q4, S4, R4, V4]
+      targets_per_task: 10
+      time: "12:00:00"
+  multimer:
+    mode: multimer
+    subloci: [Aa, Ab]
+    # Prediction takes pair_id, protein_a and protein_b from this TSV.
+    # Prepared/submitted only when --run multimer is explicitly requested.
+    pairs_tsv: null
 inputs:
   fastas:
     - path: ../../data/sequences/reference/Schizophyllum_commune/matAa/mat_Aa_reference.faa
       source: reference
-    # To include beta later, add its FASTAs and select Ab below.
-  subloci: [Aa]
-  require_assigned_predictions: false
+    - path: ../../data/sequences/reference/Schizophyllum_commune/matAb/mat_Ab_reference.faa
+      source: reference
+    - path: ../../data/embeddings/analysis/prott5/alleles/hdbscan_mmseqs95_merge/sequences/matAa_allele_assigned.faa
+      source: predicted
+    - path: ../../data/embeddings/analysis/prott5/alleles/hdbscan_mmseqs95_merge/sequences/matAb_allele_assigned.faa
+      source: predicted
+  allele_directory: ../../data/embeddings/analysis/prott5/alleles/hdbscan_mmseqs95_merge
+  subloci: [Aa, Ab]  # Each named run supplies its own selection.
+  require_assigned_predictions: true
 output:
-  directory: ../../data/esmfold2/reference_Aa
+  directory: ../../data/esmfold2
 model:
   directory: ../../data/esmfold2/model/weights
   revision: 69869f737beffec5294845ede23db5fc0b4f509e
   source_commit: 43b4548b86762edfa747b07d5f440aad3c33acee
-  # One independent fold per reference protein for this run.
+  # Same seed, one diffusion sample, per deduplicated protein.
   seeds: [1]
   num_loops: 20
   num_sampling_steps: 200
   lm_dropout: 0.3
   lm_mask_pct: 0.0
   kernel_backend: fused
+  esmc_transformer_engine: "2.15.0"  # null uses PyTorch ESMC layers
 execution:
-  targets_per_task: 4
+  targets_per_task: 1  # Manual fallback; auto_resources overrides this for production.
+  # null disables automatic sizing. Smoke preparation always uses one target.
+  auto_resources:
+    smoke_manifests:
+      - ../../data/esmfold2/Aa_monomer/smoke/manifests/latest.json
+      - ../../data/esmfold2/Ab_monomer/smoke/manifests/latest.json
+    max_array_tasks: 20  # Per run: both arrays together stay below the 50-task GPU limit.
+    safety_factor: 4.0
+    overhead_minutes: 10
   max_sequence_length: 2000
   # The current output root is also searched automatically. Only verified
   # samples with identical sequence/model/seed/folding parameters are reused.
-  reuse_from: []  # Fresh optimized run; do not import older fallback predictions.
+  reuse_from:
+    - ../../data/esmfold2/reference_Aa
+    - ../../data/esmfold2/Aa_monomer/smoke
+    - ../../data/esmfold2/Ab_monomer/smoke
 sae:
   # Fixed annotated codebook: ESMC-6B layer 60, hidden states, k=64, 16384 features.
   # Capture once per unique sequence during folding; annotate on CPU after QC.
@@ -39,13 +89,24 @@ sae:
 slurm:
   # One array eligible for any listed full-GPU partition; no duplicate runs.
   partition: lrz-dgx-a100-80x8,lrz-hgx-a100-80x4,lrz-hgx-h100-94x4
-  qos: null
+  qos: gpu
   cpus_per_task: 8
   memory: 64G
-  time: "12:00:00"
+  time: "01:00:00"  # Minimum; automatic sizing rounds its estimate up to 15 minutes.
   max_concurrent: 4
   qc_partition: lrz-cpu
   qc_qos: cpu
+visualization:
+  enabled: true
+  representation: cartoon  # cartoon | ca_trace
+  fit_region: pre_hd_plus_hd  # pre_hd | hd | pre_hd_plus_hd; display always includes both
+  panel_fill: 0.94  # Fraction of panel occupied; each allele auto-fits, without cropping
+  subloci: [Aa, Ab]
+  annotations_tsv: ../../data/hd_annotation/summary/protein_annotations.tsv
+  feature_id: 11986
+  min_plddt: 70
+  min_fit_positions: 12
+  dpi: 220
 qc:
   low_plddt: 70
   very_low_plddt: 50
@@ -56,5 +117,5 @@ qc:
   regions_tsv: null
   af3:
     enabled: true
-    submission_manifest: ../../data/af3/manifests/build_inputs_manifest.tsv
-    output_directory: ../../data/af3/output/inference
+    submission_manifest: ../../data/af3/full_length_references/manifests/build_inputs_manifest.tsv
+    output_directory: ../../data/af3/full_length_references/output/inference

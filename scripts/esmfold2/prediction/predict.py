@@ -13,8 +13,8 @@ import traceback
 import numpy as np
 
 from ..common import (INSTALLATION, atomic_text, digest, file_sha, finite_float,
-                    load_manifest, lock, save_json)
-from ..structures import ca_geometry, confidence_metrics, read_structure
+                    load_manifest, lock, save_json, target_directory, selected_path, model_rank)
+from ..structures import ca_geometry, confidence_metrics, read_structure, read_chains
 from .capture import capture_during_fold, extract_without_folding, valid_capture
 from .reuse import folding_signature, reuse_predictions
 
@@ -39,8 +39,8 @@ def sample_fingerprint(manifest, target, seed):
 
 def retire_selection(root, target):
     """Do not leave an old representative published for an incomplete target."""
-    directory = root / "predictions" / target["target_key"]
-    files = [directory / "selection.json", root / "selected" / f"{target['target_key']}.cif"]
+    directory = target_directory(root, target)
+    files = [directory / "selection.json", selected_path(root, target)]
     existing = [path for path in files if path.exists()]
     if existing:
         archive = directory / "previous_selection" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
@@ -70,6 +70,10 @@ def validate_installation(config):
     for name in ["config.json", "model.safetensors.index.json"]:
         if file_sha(model_dir / name) != record["checkpoint"][name]["sha256"]:
             raise ValueError(f"Checkpoint metadata changed: {name}")
+    from .transformer_engine import runtime_paths
+    engine = config["model"].get("esmc_transformer_engine")
+    if engine:
+        runtime_paths(engine)
     return record
 
 
@@ -95,7 +99,7 @@ def predict(manifest_path, task_index):
         reused = reuse_predictions(manifest, root, targets)
         pending = [
             (t, seed) for t in targets for seed in config["model"]["seeds"]
-            if not valid_sample(root / "predictions" / t["target_key"] / f"seed_{seed}",
+            if not valid_sample(target_directory(root, t) / f"seed_{seed}",
                                 sample_fingerprint(manifest, t, seed))
         ]
         model = None
@@ -106,16 +110,24 @@ def predict(manifest_path, task_index):
             model = EsmFold2Model.from_pretrained(
                 config["model"]["directory"], device="cuda", esmc_precision="bf16"
             ).eval()
+            engine = config["model"].get("esmc_transformer_engine")
+            fused_esmc_layers = 0
+            if engine:
+                from .transformer_engine import fuse_esmc_layers
+                fused_esmc_layers = fuse_esmc_layers(model.esmc, engine)
             model.set_kernel_backend(config["model"]["kernel_backend"])
             save_json(root / "tasks" / f"task_{task_index}_environment.json", {
                 "gpu": torch.cuda.get_device_name(), "torch": torch.__version__,
                 "cuda_build": torch.version.cuda, "model_load_seconds": time.perf_counter() - started,
+                "esmc_transformer_engine": engine, "fused_esmc_layers": fused_esmc_layers,
                 "installation": installation, "slurm_job_id": os.getenv("SLURM_JOB_ID"),
             })
         builder = ESMFold2InputBuilder()
         failures = []
         for target in targets:
-            directory = root / "predictions" / target["target_key"]
+            directory = target_directory(root, target)
+            if target.get("relative_directory"):
+                save_json(directory / "identity.json", target)
             if any(t["target_key"] == target["target_key"] for t, _ in pending):
                 retire_selection(root, target)
             metrics = []
@@ -133,7 +145,9 @@ def predict(manifest_path, task_index):
                     with capture_during_fold(model, root, target, config):
                         result = builder.fold(
                             model,
-                            StructurePredictionInput(sequences=[ProteinInput(id="A", sequence=target["sequence"])]),
+                            StructurePredictionInput(sequences=[
+                                ProteinInput(id=c["chain_id"], sequence=c["sequence"])
+                                for c in target.get("chains", [{"chain_id": "A", "sequence": target["sequence"]}])]),
                             num_loops=config["model"]["num_loops"],
                             num_sampling_steps=config["model"]["num_sampling_steps"],
                             num_diffusion_samples=1, seed=seed,
@@ -147,7 +161,14 @@ def predict(manifest_path, task_index):
                     if not np.isfinite(raw).all() or raw.min() < 0 or raw.max() > 1:
                         raise ValueError("Native pLDDT API no longer uses the expected [0,1] scale")
                     cif = result.complex.to_mmcif()
-                    sequence, ca, plddt = read_structure(cif)
+                    chains = read_chains(cif)
+                    expected = target.get("chains", [{"chain_id": "A", "sequence": target["sequence"]}])
+                    if len(chains) != len(expected) or any(
+                        c[0] != e["chain_id"] or c[1] != e["sequence"] for c, e in zip(chains, expected)
+                    ):
+                        raise ValueError("Predicted chain identities/sequences differ from input")
+                    sequence = "".join(c[1] for c in chains)
+                    ca, plddt = np.concatenate([c[2] for c in chains]), np.concatenate([c[3] for c in chains])
                     if sequence != target["sequence"]:
                         raise ValueError("Predicted structure sequence differs from input")
                     # Native writer scales atom pLDDT by 100; average those atoms
@@ -160,8 +181,16 @@ def predict(manifest_path, task_index):
                         "seconds": elapsed, "peak_gpu_gb": torch.cuda.max_memory_allocated() / 1e9,
                         **confidence_metrics(plddt, pae, config["qc"]["low_plddt"],
                                              config["qc"]["very_low_plddt"]),
-                        **ca_geometry(ca),
+                        **{key: sum(ca_geometry(c[2])[key] for c in chains)
+                           for key in ca_geometry(chains[0][2])},
                     }
+                    if len(chains) > 1:
+                        stat["iptm"] = finite_float(result.iptm)
+                        if not 0 <= stat["iptm"] <= 1:
+                            raise ValueError("ipTM must lie in [0,1]")
+                        boundary = len(chains[0][1])
+                        stat["mean_interchain_pae"] = float(np.concatenate([
+                            pae[:boundary, boundary:].ravel(), pae[boundary:, :boundary].ravel()]).mean())
                     if not 0 <= stat["ptm"] <= 1:
                         raise ValueError("pTM must lie in [0,1]")
                     atomic_text(sample / "model.cif", cif)
@@ -199,12 +228,12 @@ def predict(manifest_path, task_index):
                     save_json(root / "sae/capture_errors" / f"{target['target_key']}.json", {
                         "error": str(exc), "traceback": traceback.format_exc()})
             if len(metrics) == len(config["model"]["seeds"]):
-                best = sorted(metrics, key=lambda r: (-r["ptm"], -r["mean_plddt"], r["seed"]))[0]
+                best = sorted(metrics, key=model_rank)[0]
                 selected = directory / f"seed_{best['seed']}" / "model.cif"
-                atomic_text(root / "selected" / f"{target['target_key']}.cif", selected.read_text())
+                atomic_text(selected_path(root, target), selected.read_text())
                 save_json(directory / "selection.json", {
                     "protein_id": target["protein_id"], "seed": best["seed"],
-                    "criterion": "highest pTM; tie: mean residue pLDDT, then lowest seed",
+                    "criterion": "ipTM for complexes, then pTM, mean pLDDT, lowest seed",
                     "manifest_fingerprint": manifest["fingerprint"],
                     "selected_cif": str(selected), "selected_cif_sha256": file_sha(selected),
                 })

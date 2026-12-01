@@ -27,8 +27,8 @@ from Bio import SeqIO
 from sklearn.decomposition import PCA
 
 ROOT = Path(__file__).resolve().parents[2]
-ALLELES = ROOT / 'data/embeddings/analysis/full_context_pre_homeodomain/alleles/hdbscan_native'
-SLICES = ROOT / 'data/embeddings/Schizophyllum_commune/predicted/full_context_matAa/slices/pre_homeodomain'
+ALLELES = ROOT / 'data/embeddings/analysis/prott5/alleles/hdbscan_native'
+SLICES = ROOT / 'data/embeddings/prott5/Schizophyllum_commune/predicted/full_context_matAa/slices/pre_homeodomain'
 # Stable allele-number palette: known and novel numeric IDs never overlap.
 PALETTE = ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#6A3D9A',
            '#A65E00', '#008B8B', '#D62728', '#556B2F', '#9467BD',

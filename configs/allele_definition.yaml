@@ -4,10 +4,11 @@ inputs:
   exclude_protein_ids:
     - Aax_HD2_pred_augustus_g007_p007_Sc227DKai1_R_SAMN10864785__hash_47153938b658986fa4eb57befd7e424b
   cluster_assignments:
-    - ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AaHD1/clustering/cluster_assignments.tsv
-    - ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AaHD2/clustering/cluster_assignments.tsv
-    - ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AbHD1/clustering/cluster_assignments.tsv
-    - ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AbHD2/clustering/cluster_assignments.tsv
+    - ../data/embeddings/analysis/prott5/pooled_native/shards/AaHD1/clustering/cluster_assignments.tsv
+    - ../data/embeddings/analysis/prott5/pooled_native/shards/AaHD2/clustering/cluster_assignments.tsv
+    # Conservative 95/95 MMseqs merge overlay; subdivision auditing is off.
+    - ../data/embeddings/analysis/prott5/mmseqs_hdbscan_merge_audit/AbHD1/tables/allele_definition_cluster_assignments.tsv
+    - ../data/embeddings/analysis/prott5/mmseqs_hdbscan_merge_audit/AbHD2/tables/allele_definition_cluster_assignments.tsv
   sources: ../data/sequences/reference/Schizophyllum_commune/sources.tsv
   fastas:
     # Full-length curated proteins; IDs match the full-context pre-HD clusters.
@@ -18,13 +19,13 @@ distance_qc:
   enabled: true
   metric: euclidean  # Match the selected native HDBSCAN geometry.
   coordinates:
-    Aa HD1: ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AaHD1/space/coordinates.tsv
-    Aa HD2: ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AaHD2/space/coordinates.tsv
-    Ab HD1: ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AbHD1/space/coordinates.tsv
-    Ab HD2: ../data/embeddings/analysis/full_context_pre_homeodomain/pooled_native/shards/AbHD2/space/coordinates.tsv
+    Aa HD1: ../data/embeddings/analysis/prott5/pooled_native/shards/AaHD1/space/coordinates.tsv
+    Aa HD2: ../data/embeddings/analysis/prott5/pooled_native/shards/AaHD2/space/coordinates.tsv
+    Ab HD1: ../data/embeddings/analysis/prott5/pooled_native/shards/AbHD1/space/coordinates.tsv
+    Ab HD2: ../data/embeddings/analysis/prott5/pooled_native/shards/AbHD2/space/coordinates.tsv
 
 output:
-  directory: ../data/embeddings/analysis/full_context_pre_homeodomain/alleles/hdbscan_native
+  directory: ../data/embeddings/analysis/prott5/alleles/hdbscan_mmseqs95_merge
   write_combined_fasta: false
   write_sublocus_fastas: true  # Assigned proteins only; one FASTA per selected sublocus.
   plot_formats:
@@ -34,12 +35,21 @@ pattern_plot:
   enabled: true
   subloci: [mat_Ab]
   show_cluster_ids: true
-  edge_alpha: 0.55
-  edge_linewidth: 1.8
-  edge_outward_arrows: true
-  edge_arrow_size: 14.0
-  edge_endpoint_gap: 16.0
-  edge_mode: bundled
+  edge_alpha: 1.0
+  edge_linewidth: 1.35          # Opaque and thick where a chord meets a gene node.
+  edge_midpoint_linewidth: 0.24 # Fine in the centre so all pairwise edges remain visible.
+  edge_curve_segments: 48
+  edge_inward_pull: 0.22        # Smaller values pull chords closer to the centre.
+  edge_mode: all_pairs          # Display every row in shared_cluster_edges.tsv.
+  gene_track_inner_radius: 0.91
+  gene_track_height: 0.095
+  allele_sector_gap: 0.18
+  connectivity_bar_max_height: 0.075 # Linear per-gene incident-chord count.
+
+pattern_companion_plots:
+  enabled: true
+  subloci: [mat_Ab]
+  ego_top_n: 6
 
 cluster_naming:
   prefixes:

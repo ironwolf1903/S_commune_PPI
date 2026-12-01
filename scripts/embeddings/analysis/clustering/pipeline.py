@@ -18,6 +18,7 @@ from scripts.embeddings.analysis.shared.common import (
     reduce_clustering_space, write_json, write_tsv,
 )
 from scripts.embeddings.analysis.shared.config import CLASSES
+from scripts.embeddings.analysis.shared.layout import RunLayout
 from scripts.embeddings.analysis.clustering.clustering import fit_algorithm
 from scripts.embeddings.analysis.plotting.plotting import label_alignment_baseline
 
@@ -64,60 +65,76 @@ def load_inputs(config: dict):
     unknown = set(config["reference_datasets"]) - set(datasets)
     if unknown:
         raise ValueError(f"Unknown reference datasets: {sorted(unknown)}")
+    configured_view = config.get("embedding_view", "full_length")
+    if isinstance(configured_view, dict):
+        view_by_class = configured_view
+    else:
+        view_by_class = {hd_class: configured_view for hd_class in config["hd_types"]}
+    requested_views = sorted(set(view_by_class.values()))
     tables, sequences, provenance = [], {}, []
     for name, item in datasets.items():
-        fasta = resolve_path(item["fasta"], generation_path, f"{name}.fasta")
-        directory = resolve_path(item["output_dir"], generation_path, f"{name}.output_dir")
-        view = config.get("embedding_view", "full_length")
-        slice_provenance = None
-        if view == "pre_homeodomain":
-            if not root["embedding"].get("slicing"):
-                raise ValueError("pre_homeodomain view requires embedding.slicing in generation YAML")
-            directory = directory / "slices" / view
-            fasta = directory / "sequences.faa"
-            provenance_path = directory / "slicing_provenance.json"
-            slice_provenance = json.loads(provenance_path.read_text())
-            if slice_provenance.get("view") != view or slice_provenance.get("embedding_context") != "full_length":
-                raise ValueError(f"Invalid slice provenance: {provenance_path}")
-            source_fasta = resolve_path(item["fasta"], generation_path, f"{name}.fasta")
-            if slice_provenance.get("source_fasta_sha256") != sha256(source_fasta):
-                raise ValueError(f"Full-length FASTA changed after slice generation: {source_fasta}")
-        metadata_path = directory / "metadata.tsv"
-        records = read_fasta(fasta)
-        table = pd.read_csv(metadata_path, sep="\t", dtype=str, keep_default_na=False)
-        embedding_path = directory / "per_protein_embeddings.h5"
-        required = {"protein_id", "sequence_length"}
-        if not required <= set(table) or not embedding_path.is_file():
-            raise ValueError(f"{name}: pooled embeddings and their metadata are required")
-        if table.protein_id.duplicated().any() or set(table.protein_id) != set(records):
-            raise ValueError(f"{name}: metadata and FASTA identifiers disagree")
-        if set(sequences) & set(records):
-            raise ValueError("Duplicate protein IDs across datasets; cannot unambiguously join pooled embeddings")
-        for row in table.itertuples(index=False):
-            if int(row.sequence_length) != len(records[row.protein_id]):
-                raise ValueError(f"Length mismatch: {row.protein_id}")
-        sequences.update(records)
-        table["dataset_name"] = name
-        table["embedding_h5"] = str(embedding_path)
-        table["embedding_view"] = view
-        if slice_provenance:
-            table["embedding_context"] = "full_length"
-        table["role"] = "target"
-        table["is_reference"] = name in config["reference_datasets"]
-        table["reference_label"] = [reference_short_label(x) if name in config["reference_datasets"] else "" for x in table.protein_id]
-        parsed = [parse_stage05_identifier(x) for x in table.protein_id]
-        for field in ("locus", "hd_type", "strain", "sample", "instance", "strand"):
-            table[field] = [getattr(x, field) or "" for x in parsed]
-        table["biological_class"] = table.locus + " " + table.hd_type
-        table["hd_class"] = table.locus + table.hd_type
-        if not table.hd_class.isin(CLASSES).all():
-            raise ValueError(f"Unrecognized HD class in {name}; fix identifier annotation explicitly")
-        tables.append(table)
-        provenance.append({"dataset": name, "fasta": str(fasta), "fasta_sha256": sha256(fasta),
-                           "metadata": str(metadata_path), "metadata_sha256": sha256(metadata_path),
-                           "embedding_h5": str(embedding_path), "embedding_sha256": sha256(embedding_path),
-                           "proteins": len(table), "is_reference": name in config["reference_datasets"],
-                           "embedding_view": view, "slicing": slice_provenance})
+        source_fasta = resolve_path(item["fasta"], generation_path, f"{name}.fasta")
+        source_directory = resolve_path(item["output_dir"], generation_path, f"{name}.output_dir")
+        for view in requested_views:
+            fasta, directory = source_fasta, source_directory
+            slice_provenance = None
+            if view == "pre_homeodomain":
+                if not root["embedding"].get("slicing"):
+                    raise ValueError("pre_homeodomain view requires embedding.slicing in generation YAML")
+                directory = directory / "slices" / view
+                fasta = directory / "sequences.faa"
+                provenance_path = directory / "slicing_provenance.json"
+                slice_provenance = json.loads(provenance_path.read_text())
+                if slice_provenance.get("view") != view or slice_provenance.get("embedding_context") != "full_length":
+                    raise ValueError(f"Invalid slice provenance: {provenance_path}")
+                if slice_provenance.get("source_fasta_sha256") != sha256(source_fasta):
+                    raise ValueError(f"Full-length FASTA changed after slice generation: {source_fasta}")
+            metadata_path = directory / "metadata.tsv"
+            records = read_fasta(fasta)
+            table = pd.read_csv(metadata_path, sep="\t", dtype=str, keep_default_na=False)
+            embedding_path = directory / "per_protein_embeddings.h5"
+            required = {"protein_id", "sequence_length"}
+            if not required <= set(table) or not embedding_path.is_file():
+                raise ValueError(f"{name}: pooled embeddings and their metadata are required")
+            if table.protein_id.duplicated().any() or set(table.protein_id) != set(records):
+                raise ValueError(f"{name}: metadata and FASTA identifiers disagree")
+            for row in table.itertuples(index=False):
+                if int(row.sequence_length) != len(records[row.protein_id]):
+                    raise ValueError(f"Length mismatch: {row.protein_id}")
+            parsed = [parse_stage05_identifier(x) for x in table.protein_id]
+            for field in ("locus", "hd_type", "strain", "sample", "instance", "strand"):
+                table[field] = [getattr(x, field) or "" for x in parsed]
+            table["biological_class"] = table.locus + " " + table.hd_type
+            table["hd_class"] = table.locus + table.hd_type
+            if not table.hd_class.isin(CLASSES).all():
+                raise ValueError(f"Unrecognized HD class in {name}; fix identifier annotation explicitly")
+            selected = table.hd_class.map(view_by_class).eq(view)
+            table = table.loc[selected].copy()
+            if table.empty:
+                continue
+            selected_records = {protein_id: records[protein_id] for protein_id in table.protein_id}
+            if set(sequences) & set(selected_records):
+                raise ValueError("Duplicate protein IDs across datasets or views; cannot unambiguously join pooled embeddings")
+            sequences.update(selected_records)
+            table["dataset_name"] = name
+            table["embedding_h5"] = str(embedding_path)
+            table["embedding_view"] = view
+            if slice_provenance:
+                table["embedding_context"] = "full_length"
+            table["role"] = "target"
+            table["is_reference"] = name in config["reference_datasets"]
+            table["reference_label"] = [
+                reference_short_label(x) if name in config["reference_datasets"] else ""
+                for x in table.protein_id
+            ]
+            tables.append(table)
+            provenance.append({"dataset": name, "fasta": str(fasta), "fasta_sha256": sha256(fasta),
+                               "metadata": str(metadata_path), "metadata_sha256": sha256(metadata_path),
+                               "embedding_h5": str(embedding_path), "embedding_sha256": sha256(embedding_path),
+                               "proteins": len(table), "is_reference": name in config["reference_datasets"],
+                               "embedding_view": view, "slicing": slice_provenance})
+    if not tables:
+        raise ValueError("No proteins matched the configured HD classes and embedding views")
     metadata = pd.concat(tables, ignore_index=True).sort_values("protein_id", kind="stable").reset_index(drop=True)
     return metadata, sequences, provenance
 
@@ -125,7 +142,8 @@ def save_matrix(matrix, ids, path):
     write_tsv(pd.DataFrame(matrix, index=pd.Index(ids, name="protein_id"), columns=ids).reset_index(), path)
 
 
-def cluster_coordinates(coordinates, distances, metadata, algorithm, cpus, directory,
+def cluster_coordinates(coordinates, distances, metadata, algorithm, cpus,
+                        table_directory, array_directory, metadata_directory,
                         geometry_name="pooled_native"):
     """Fit pooled coordinates and report diagnostics in their full saved space."""
     result = fit_algorithm(coordinates, algorithm, cpus)
@@ -153,7 +171,7 @@ def cluster_coordinates(coordinates, distances, metadata, algorithm, cpus, direc
                                         key=lambda label: metadata.iloc[np.argmax(result.memberships[:, label])].protein_id)
         membership = pd.DataFrame(result.memberships[:, soft_order], columns=[f"cluster_{i}" for i in range(len(soft_order))])
         membership.insert(0, "protein_id", metadata.protein_id.to_numpy())
-        write_tsv(membership, directory / "memberships.tsv")
+        write_tsv(membership, table_directory / "memberships.tsv")
     centers, summaries = [], []
     for label in sorted(set(labels) - {-1}):
         mask = labels == label
@@ -169,11 +187,12 @@ def cluster_coordinates(coordinates, distances, metadata, algorithm, cpus, direc
                           "maximum_pair_distance": float(intra.max()),
                           "is_singleton": len(rows) == 1,
                           "medoid_protein_id": metadata.iloc[medoid].protein_id})
-    write_tsv(pd.DataFrame(summaries, columns=["cluster_label", "proteins", "references", "mean_distance_to_centroid", "mean_pair_distance", "maximum_pair_distance", "is_singleton", "medoid_protein_id"]), directory / "cluster_summary.tsv")
+    write_tsv(pd.DataFrame(summaries, columns=["cluster_label", "proteins", "references", "mean_distance_to_centroid", "mean_pair_distance", "maximum_pair_distance", "is_singleton", "medoid_protein_id"]), table_directory / "cluster_summary.tsv")
     centroids = np.array(centers).reshape(len(centers), coordinates.shape[1])
-    np.save(directory / "centroids.npy", centroids)
+    array_directory.mkdir(parents=True, exist_ok=True)
+    np.save(array_directory / "centroids.npy", centroids)
     centroid_distances = squareform(pdist(centroids)) if len(centers) else np.empty((0, 0))
-    save_matrix(centroid_distances, [str(x) for x in range(len(centers))], directory / "centroid_distances.tsv")
+    save_matrix(centroid_distances, [str(x) for x in range(len(centers))], table_directory / "centroid_distances.tsv")
     metrics = {"proteins": len(labels), "clusters": len(centers), "noise": int((labels == -1).sum()),
                "singleton_clusters": sum(size == 1 for size in sizes.values()),
                "low_support_clusters_under_5": sum(size < 5 for size in sizes.values()),
@@ -190,7 +209,7 @@ def cluster_coordinates(coordinates, distances, metadata, algorithm, cpus, direc
                        silhouette_coordinates=float(silhouette_score(coordinates[mask], labels[mask])),
                        calinski_harabasz=float(calinski_harabasz_score(coordinates[mask], labels[mask])),
                        davies_bouldin=float(davies_bouldin_score(coordinates[mask], labels[mask])))
-    write_json(metrics, directory / "metrics.json")
+    write_json(metrics, metadata_directory / "metrics.json")
     return assignments
 
 def load_pooled(metadata):
@@ -213,42 +232,47 @@ def load_pooled(metadata):
     return np.stack([vectors[key] for key in metadata.protein_id])
 
 
-def run_shard(metadata, sequences, config, name, root):
-    directory = root / "shards" / name
-    for folder in ("space", "distances", "clustering"):
-        (directory / folder).mkdir(parents=True, exist_ok=True)
+def run_shard(metadata, sequences, config, name, layout):
+    table_directory = layout.table("shards", name)
+    array_directory = layout.array("shards", name)
+    metadata_directory = layout.meta("shards", name)
+    for base in (table_directory, array_directory, metadata_directory):
+        for folder in ("space", "distances", "clustering"):
+            (base / folder).mkdir(parents=True, exist_ok=True)
     metadata = metadata.reset_index(drop=True)
     if len(metadata) < 2:
         raise ValueError(f"{name}: at least two proteins are required")
-    write_tsv(metadata, directory / "proteins.tsv")
+    write_tsv(metadata, table_directory / "proteins.tsv")
     native = load_pooled(metadata)
-    np.save(directory / "space" / "pooled_vectors.npy", native)
+    np.save(array_directory / "space" / "pooled_vectors.npy", native)
     reduction = reduce_clustering_space(native, np.ones(len(native), dtype=bool), config["reduction"])
     coordinates = reduction.coordinates
-    np.save(directory / "space" / "coordinates.npy", coordinates)
+    np.save(array_directory / "space" / "coordinates.npy", coordinates)
     frame = pd.DataFrame(coordinates, columns=[f"coordinate_{i + 1}" for i in range(coordinates.shape[1])])
     frame.insert(0, "protein_id", metadata.protein_id.to_numpy())
-    write_tsv(frame, directory / "space" / "coordinates.tsv")
-    write_json(reduction.parameters, directory / "space" / "reduction.json")
+    write_tsv(frame, table_directory / "space" / "coordinates.tsv")
+    write_json(reduction.parameters, metadata_directory / "space" / "reduction.json")
     algorithm = config["clustering"]["overrides"].get(name, config["clustering"]["algorithm"])
     distances = pairwise_distances(coordinates, metric=algorithm.get("metric", "euclidean"))
     distances = np.maximum(0, (distances + distances.T) / 2)
     np.fill_diagonal(distances, 0)
-    np.savez_compressed(directory / "distances" / "matrices.npz", protein_ids=metadata.protein_id.to_numpy(str), distance=distances)
-    save_matrix(distances, metadata.protein_id.tolist(), directory / "distances" / "distance.tsv")
+    np.savez_compressed(array_directory / "distances" / "matrices.npz", protein_ids=metadata.protein_id.to_numpy(str), distance=distances)
+    save_matrix(distances, metadata.protein_id.tolist(), table_directory / "distances" / "distance.tsv")
     assignments = cluster_coordinates(coordinates, distances, metadata, algorithm, config["execution"]["total_cpus"],
-                                      directory / "clustering", geometry_name=f"pooled_{config['space']['method']}")
-    write_tsv(assignments, directory / "clustering" / "cluster_assignments.tsv")
-    write_json(algorithm, directory / "clustering" / "algorithm.json")
+                                      table_directory / "clustering", array_directory / "clustering",
+                                      metadata_directory / "clustering",
+                                      geometry_name=f"pooled_{config['space']['method']}")
+    write_tsv(assignments, table_directory / "clustering" / "cluster_assignments.tsv")
+    write_json(algorithm, metadata_directory / "clustering" / "algorithm.json")
     if config.get("baseline"):
         # Existing null-model logic; labels only, never changes coordinates or fit.
         assignments["is_clustering_fit"] = True
         if metadata.biological_class.nunique() < 2 or (assignments.cluster_label >= 0).sum() < 2:
             write_json({"status": "not_informative", "reason": "A label-permutation baseline requires multiple biological classes and assigned proteins",
-                        "settings": config["baseline"]}, directory / "clustering" / "baseline_status.json")
+                        "settings": config["baseline"]}, metadata_directory / "clustering" / "baseline_status.json")
         else:
             baseline = label_alignment_baseline(metadata, assignments, config["baseline"], name)
-            write_tsv(baseline, directory / "clustering" / "label_alignment_baseline.tsv")
+            write_tsv(baseline, table_directory / "clustering" / "label_alignment_baseline.tsv")
     return {"name": name, "proteins": len(metadata), "retained": len(metadata), "excluded": 0,
             "clustering_dimensions": coordinates.shape[1], "representation": "pooled"}
 
@@ -256,6 +280,7 @@ def run_shard(metadata, sequences, config, name, root):
 
 def run(config, stage="all"):
     root = Path(config["output_dir"])
+    layout = RunLayout(root)
     if stage in {"cluster", "all"}:
         metadata, sequences, sources = load_inputs(config)
         protected_paths = [Path(config["config_path"]), Path(config["embedding_config"])]
@@ -272,17 +297,19 @@ def run(config, stage="all"):
             shutil.move(str(root), str(archive))
             LOGGER.info("Previous analysis preserved at %s", archive)
         root.mkdir(parents=True, exist_ok=True)
-        write_json(config, root / "resolved_config.json")
+        layout.create()
+        write_json(config, layout.meta("resolved_config.json"))
         analysis_dir = Path(__file__).resolve().parents[1]
         write_json({"sources": sources, "config_sha256": sha256(Path(config["config_path"])),
                     "generation_config_sha256": sha256(Path(config["embedding_config"])),
                     "packages": {name: importlib.metadata.version(name) for name in ["numpy", "scipy", "scikit-learn", "pandas", "h5py", "matplotlib"]},
                     "code_sha256": {str(p.relative_to(analysis_dir)): sha256(p) for p in sorted(analysis_dir.rglob("*.py"))}},
-                   root / "provenance.json")
+                   layout.meta("provenance.json"))
         shards = [("uniform", metadata)] if config["partition"] == "uniform" else [(name, metadata.loc[metadata.hd_class == name]) for name in config["hd_types"]]
-        summaries = [run_shard(frame, sequences, config, name, root) for name, frame in shards]
-        write_tsv(pd.DataFrame(summaries), root / "summary.tsv")
-        write_json({"status": "complete", "shards": [name for name, _ in shards]}, root / "clustering_complete.json")
+        summaries = [run_shard(frame, sequences, config, name, layout) for name, frame in shards]
+        write_tsv(pd.DataFrame(summaries), layout.table("summary.tsv"))
+        write_json({"status": "complete", "shards": [name for name, _ in shards]},
+                   layout.meta("clustering_complete.json"))
     if stage in {"plot", "all"}:
         from scripts.embeddings.analysis.plotting.pipeline import plot_run
         plot_run(root, config["plots"], config["visualizations"])
