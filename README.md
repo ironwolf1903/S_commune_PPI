@@ -130,6 +130,10 @@ The planned broader Aα comparison holds each Z variant fixed while comparing it
 
 HPC settings are in the workflow YAMLs under [configs](configs/). Raw inputs, complete outputs, and model weights are stored under the local data tree.
 
+## Computing and data availability
+
+Most analyses were run on LMU’s CoolHPC cluster and on LRZ AI Systems compute nodes. Because of their size, the datasets and generated outputs will be deposited in a separate data repository when the project is complete. The deposit link will be added to this README once it is available.
+
 ## References
 
 - Ohm et al. (2010). [Genome sequence of the model mushroom *Schizophyllum commune*](https://doi.org/10.1038/nbt.1643).
